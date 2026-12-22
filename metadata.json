@@ -1,0 +1,6 @@
+{
+  "name": "DXR Animation",
+  "description": "Create characters. Animate stories. Produce music videos. Native Android Phase 1 animation studio foundation by DXR Studios with Room project persistence, Character Studio, 2D/2.5D/3D Animation Editor, Timeline, Asset Library, and C++17 JNI architecture.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,58 @@
+<resources>
+    <string name="app_name">DXR Animation</string>
+    <string name="studio_name">DXR Studios</string>
+    <string name="app_mission">Create characters. Animate stories. Produce music videos.</string>
+    <string name="app_version_label">Phase 1 • v0.1.0</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_character_studio">Character Studio</string>
+    <string name="nav_animation_editor">Editor</string>
+    <string name="nav_asset_library">Assets</string>
+    <string name="nav_projects">Projects</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Home -->
+    <string name="home_new_project">New Project</string>
+    <string name="home_open_project">Open Project</string>
+    <string name="home_recent_projects">Recent Projects</string>
+    <string name="home_no_projects_title">No projects yet</string>
+    <string name="home_no_projects_body">Create a new DXR Animation project to start building scenes, characters, and timelines.</string>
+    <string name="home_quick_access">Studio Workspaces</string>
+
+    <!-- Project dialog -->
+    <string name="dialog_new_project_title">New DXR Project</string>
+    <string name="dialog_project_name">Project Name</string>
+    <string name="dialog_project_mode">Workspace Mode</string>
+    <string name="dialog_project_resolution">Resolution</string>
+    <string name="dialog_project_fps">Frame Rate</string>
+    <string name="dialog_project_duration">Duration (seconds)</string>
+    <string name="dialog_create">Create Project</string>
+    <string name="dialog_cancel">Cancel</string>
+    <string name="dialog_delete">Delete</string>
+
+    <!-- Editor -->
+    <string name="editor_no_active_project">Open or create a project to edit its timeline and viewport.</string>
+    <string name="editor_viewport_label">Viewport Foundation</string>
+    <string name="editor_controls_label">Character Rig Controls</string>
+    <string name="editor_tools_label">Tools</string>
+    <string name="editor_timeline_label">Timeline Foundation</string>
+    <string name="editor_grid">Grid</string>
+    <string name="editor_background">Background</string>
+    <string name="editor_fit">Fit</string>
+
+    <!-- Character Studio -->
+    <string name="character_tab_readymade">Readymade</string>
+    <string name="character_tab_custom">Custom</string>
+    <string name="character_tab_human2char">Human-to-Character</string>
+    <string name="character_foundation_notice">AI generation and photo conversion are architecture-only in Phase 1. User photos stay local and are never uploaded without explicit consent.</string>
+
+    <!-- Assets -->
+    <string name="assets_import_button">Import via SAF</string>
+    <string name="assets_empty_title">Asset Library is empty</string>
+    <string name="assets_empty_body">Import reference images, audio stems, or future GLB/glTF models using Android Storage Access Framework.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Studio Settings</string>
+    <string name="settings_privacy_note">Local-first architecture. No photos or project files are uploaded externally.</string>
+</resources>

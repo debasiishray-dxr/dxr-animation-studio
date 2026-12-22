@@ -1,0 +1,69 @@
+package studio.dxr.animation.data
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "projects")
+data class ProjectEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val projectVersion: Int,
+    val createdAtEpochMs: Long,
+    val modifiedAtEpochMs: Long,
+    val workspaceMode: String,
+    val renderMode: String,
+    val widthPx: Int,
+    val heightPx: Int,
+    val frameRate: Int,
+    val durationMs: Long,
+    val thumbnailPath: String?,
+    val assetIdsJson: String,
+)
+
+@Entity(tableName = "assets")
+data class AssetEntity(
+    @PrimaryKey val id: String,
+    val projectId: String?,
+    val displayName: String,
+    val uriString: String,
+    val mimeType: String,
+    val assetType: String,
+    val sizeBytes: Long,
+    val importedAtEpochMs: Long,
+)
+
+@Dao
+interface ProjectDao {
+    @Query("SELECT * FROM projects ORDER BY modifiedAtEpochMs DESC")
+    fun observeAllProjects(): Flow<List<ProjectEntity>>
+
+    @Query("SELECT * FROM projects WHERE id = :id LIMIT 1")
+    suspend fun getProjectById(id: String): ProjectEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProject(project: ProjectEntity)
+
+    @Update
+    suspend fun updateProject(project: ProjectEntity)
+
+    @Query("DELETE FROM projects WHERE id = :id")
+    suspend fun deleteProjectById(id: String)
+}
+
+@Dao
+interface AssetDao {
+    @Query("SELECT * FROM assets ORDER BY importedAtEpochMs DESC")
+    fun observeAllAssets(): Flow<List<AssetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAsset(asset: AssetEntity)
+
+    @Query("DELETE FROM assets WHERE id = :id")
+    suspend fun deleteAssetById(id: String)
+}
