@@ -105,8 +105,8 @@ fun SettingsScreen(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("Phase 3 Architecture Status", style = MaterialTheme.typography.titleLarge, color = DxrInkPrimary)
-                    StatusRow("Room Metadata Persistence (v3 + Migrations)", "Active", DxrSuccess)
+                    Text("Phase 4 Architecture Status", style = MaterialTheme.typography.titleLarge, color = DxrInkPrimary)
+                    StatusRow("Room Metadata Persistence (v4 + Migrations)", "Active", DxrSuccess)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     StatusRow("SAF PNG/JPEG/WebP Import & LRU Cache", "Active", DxrSuccess)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -114,11 +114,13 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     StatusRow("2.5D Depth Compositor, Camera & Parallax", "Active", DxrSuccess)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    StatusRow("3D Engine (${FilamentEvaluationNotes.CANDIDATE_NAME})", "Integrated", DxrSuccess)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    StatusRow("GLB/glTF Importer, Humanoid Rig & Clips", "Active", DxrSuccess)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     StatusRow("Keyframe Interpolation & Playback Clock", "Active", DxrSuccess)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     StatusRow("Command Undo/Redo History", "Active", DxrSuccess)
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    StatusRow("3D Renderer (${FilamentEvaluationNotes.CANDIDATE_NAME})", "Evaluated", DxrWarning)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     StatusRow("Human-to-Character AI Engine", "Interface Only", DxrMagenta)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

@@ -77,6 +77,7 @@ import studio.dxr.animation.core.StudioViewModel
 import studio.dxr.animation.feature.assets.AssetLibraryScreen
 import studio.dxr.animation.feature.character.CharacterStudioScreen
 import studio.dxr.animation.feature.editor.AnimationEditorScreen
+import studio.dxr.animation.feature.editor.Editor3DActions
 import studio.dxr.animation.feature.home.HomeScreen
 import studio.dxr.animation.feature.projects.ProjectsScreen
 import studio.dxr.animation.feature.settings.SettingsScreen
@@ -142,6 +143,26 @@ private fun DxrStudioRoot(
     ) { uri ->
         if (uri != null) {
             viewModel.importCharacterImageToEditor(uri, assignToSelectedLayer = false)
+        }
+    }
+
+    var pendingTextureTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+
+    val importModel3DLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.import3DModelFromSaf(uri)
+        }
+    }
+
+    val importMaterialTextureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val target = pendingTextureTarget
+        pendingTextureTarget = null
+        if (uri != null && target != null) {
+            viewModel.assign3DMaterialTextureFromSaf(target.first, target.second, uri)
         }
     }
 
@@ -364,6 +385,47 @@ private fun DxrStudioRoot(
                                 onDeleteCameraKeyframe = viewModel::deleteSelectedCameraKeyframe,
                                 onDuplicateCameraKeyframe = viewModel::duplicateSelectedCameraKeyframeToCurrentFrame,
                                 onClearCameraKeyframes = viewModel::clearCameraKeyframes,
+                                actions3D = Editor3DActions(
+                                    onImportModel = {
+                                        importModel3DLauncher.launch(arrayOf("model/gltf-binary", "model/gltf+json", "application/octet-stream", "*/*"))
+                                    },
+                                    onAddStarterMannequin = viewModel::addStarterMannequin3D,
+                                    onSelectObject = viewModel::select3DObject,
+                                    onDuplicateObject = viewModel::duplicate3DObject,
+                                    onDeleteObject = viewModel::delete3DObject,
+                                    onRenameObject = viewModel::rename3DObject,
+                                    onToggleVisibility = viewModel::toggle3DObjectVisibility,
+                                    onToggleLock = viewModel::toggle3DObjectLock,
+                                    onTransformObject = viewModel::transform3DObject,
+                                    onSelectQuality = viewModel::select3DQualityPreset,
+                                    onOrbitPanZoom = viewModel::orbitPanZoom3DCamera,
+                                    onUpdateCamera = viewModel::update3DCamera,
+                                    onApplyCameraPreset = viewModel::apply3DCameraPreset,
+                                    onInsertCameraKeyframe = viewModel::insert3DCameraKeyframe,
+                                    onSelectBone = viewModel::select3DBone,
+                                    onUpdateBone = viewModel::update3DBoneTransform,
+                                    onResetPose = viewModel::reset3DPose,
+                                    onToggleJointLimits = viewModel::toggle3DJointLimits,
+                                    onInsertBoneKeyframe = viewModel::insert3DBoneKeyframe,
+                                    onSelectFacialPreset = viewModel::apply3DFacialPreset,
+                                    onUpdateFacialChannel = viewModel::update3DFacialChannel,
+                                    onInsertFacialKeyframe = viewModel::insert3DFacialKeyframe,
+                                    onUpdateMaterial = viewModel::update3DMaterial,
+                                    onPickTextureForMaterial = { objId, matIdx ->
+                                        pendingTextureTarget = objId to matIdx
+                                        importMaterialTextureLauncher.launch(arrayOf("image/png", "image/jpeg", "image/webp", "image/*"))
+                                    },
+                                    onAddLight = viewModel::add3DLight,
+                                    onUpdateLight = viewModel::update3DLight,
+                                    onDeleteLight = viewModel::delete3DLight,
+                                    onUpdateEnvironment = viewModel::update3DEnvironment,
+                                    onApplyPresetClip = viewModel::apply3DPresetClip,
+                                    onSelectClip = viewModel::select3DClip,
+                                    onDuplicateClip = viewModel::duplicate3DClip,
+                                    onDeleteClip = viewModel::delete3DClip,
+                                    onToggleTrackMute = viewModel::toggle3DTrackMute,
+                                    onSelectImportedClip = viewModel::selectImportedClip3D,
+                                ),
                             )
 
                             StudioDestination.ASSET_LIBRARY -> AssetLibraryScreen(

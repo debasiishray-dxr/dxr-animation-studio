@@ -65,7 +65,7 @@ interface Renderer3D : SceneRenderer {
 }
 
 object FilamentEvaluationNotes {
-    const val CANDIDATE_NAME = "Google Filament"
+    const val CANDIDATE_NAME = "Google Filament 1.82.0"
     const val MODEL_FORMATS = "GLB / glTF 2.0"
-    const val STATUS = "Evaluated for future Phase 2+ 3D backend (not bundled in Phase 1)"
+    const val STATUS = "Integrated in Phase 4 (filament-android, gltfio-android, filament-utils-android)"
 }

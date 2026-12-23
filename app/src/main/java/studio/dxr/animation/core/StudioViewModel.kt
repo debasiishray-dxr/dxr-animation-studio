@@ -52,6 +52,29 @@ import studio.dxr.animation.character.CharacterStyle
 import studio.dxr.animation.character.CustomCharacterSpec
 import studio.dxr.animation.character.FacialExpression
 import studio.dxr.animation.character.ReadymadeCharacterTemplate
+import studio.dxr.animation.d3.BoneKeyframe
+import studio.dxr.animation.d3.BoneTransform
+import studio.dxr.animation.d3.Camera3DAnimChannel
+import studio.dxr.animation.d3.Camera3DKeyframe
+import studio.dxr.animation.d3.ClipPresetType
+import studio.dxr.animation.d3.Dxr3DAnimationEvaluator
+import studio.dxr.animation.d3.Dxr3DCamera
+import studio.dxr.animation.d3.Dxr3DCameraPreset
+import studio.dxr.animation.d3.Dxr3DEnvironment
+import studio.dxr.animation.d3.Dxr3DLight
+import studio.dxr.animation.d3.Dxr3DLightType
+import studio.dxr.animation.d3.Dxr3DMaterialOverride
+import studio.dxr.animation.d3.Dxr3DQualityPreset
+import studio.dxr.animation.d3.Dxr3DSceneObject
+import studio.dxr.animation.d3.DxrAnimationClip
+import studio.dxr.animation.d3.DxrFacialController
+import studio.dxr.animation.d3.Evaluated3DFrame
+import studio.dxr.animation.d3.FacialAnimationState3D
+import studio.dxr.animation.d3.FacialControlChannel
+import studio.dxr.animation.d3.FacialKeyframe
+import studio.dxr.animation.d3.FacialPreset3D
+import studio.dxr.animation.d3.HumanoidBone
+import studio.dxr.animation.d3.Model3DImportEngine
 import studio.dxr.animation.data.AssetRepository
 import studio.dxr.animation.data.ProjectRepository
 import java.util.UUID
@@ -65,6 +88,11 @@ enum class EditorInspectorTab(val label: String) {
     CONTROLS("Puppet"),
     PLANES("Planes"),
     CAMERA("Camera"),
+    SCENE_3D("Scene"),
+    RIG_3D("Rig"),
+    FACE_3D("Face"),
+    LOOKS_3D("Looks"),
+    CLIPS_3D("Clips"),
     TIMELINE("Timeline"),
 }
 
@@ -129,6 +157,19 @@ data class StudioUiState(
             docHeight = (activeProject?.heightPx ?: 1080).toFloat(),
         )
 
+    val evaluated3DFrame: Evaluated3DFrame
+        get() {
+            val s3 = scene.scene3D
+            val obj = s3.selectedObject
+            return Dxr3DAnimationEvaluator.evaluateClipAtFrame(
+                clip = s3.activeClip,
+                basePose = obj?.skeletonPose ?: studio.dxr.animation.d3.SkeletonPose(),
+                baseFacial = obj?.facialState ?: FacialAnimationState3D(),
+                baseCamera = s3.camera,
+                frame = timeline.currentFrame,
+            )
+        }
+
     val effectivePlaybackEndFrame: Int
         get() = (scene.playbackEndFrame ?: (timeline.totalFrames - 1)).coerceIn(0, (timeline.totalFrames - 1).coerceAtLeast(0))
 }
@@ -191,13 +232,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         val project = DxrProject(
             name = name.trim(),
-            projectVersion = 3,
+            projectVersion = 4,
             workspaceMode = workspaceMode,
             widthPx = resolution.width,
             heightPx = resolution.height,
             frameRate = frameRate,
             durationMs = durationSeconds.coerceIn(1, 3600) * 1000L,
-            scene = SceneData(schemaVersion = 3),
+            scene = SceneData(schemaVersion = 4),
         )
         when (val validation = ProjectValidator.validateProject(project)) {
             is ValidationResult.Invalid -> {
@@ -225,7 +266,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val totalFrames = TimelineMath.durationToTotalFrames(project.durationMs, project.frameRate)
         val defaultTracks = TimelineState.defaultTracks()
         val startFrame = loadedScene.playbackStartFrame.coerceIn(0, (totalFrames - 1).coerceAtLeast(0))
-        val defaultTab = if (project.workspaceMode == WorkspaceMode.MODE_2_5D) EditorInspectorTab.PLANES else EditorInspectorTab.LAYERS
+        val defaultTab = when (project.workspaceMode) {
+            WorkspaceMode.MODE_2_5D -> EditorInspectorTab.PLANES
+            WorkspaceMode.MODE_3D -> EditorInspectorTab.SCENE_3D
+            WorkspaceMode.MODE_2D -> EditorInspectorTab.LAYERS
+        }
 
         _uiState.update {
             it.copy(
@@ -372,9 +417,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val updated = projectRepository.updateWorkspaceMode(current, mode)
             _uiState.update { state ->
+                val is3DTab = state.inspectorTab in setOf(
+                    EditorInspectorTab.SCENE_3D,
+                    EditorInspectorTab.RIG_3D,
+                    EditorInspectorTab.FACE_3D,
+                    EditorInspectorTab.LOOKS_3D,
+                    EditorInspectorTab.CLIPS_3D,
+                )
                 val adjustedTab = when {
-                    mode == WorkspaceMode.MODE_2_5D && state.inspectorTab == EditorInspectorTab.CONTROLS -> EditorInspectorTab.PLANES
-                    mode == WorkspaceMode.MODE_2D && (state.inspectorTab == EditorInspectorTab.PLANES || state.inspectorTab == EditorInspectorTab.CAMERA) -> EditorInspectorTab.LAYERS
+                    mode == WorkspaceMode.MODE_3D && !is3DTab && state.inspectorTab != EditorInspectorTab.TIMELINE -> EditorInspectorTab.SCENE_3D
+                    mode == WorkspaceMode.MODE_2_5D && (is3DTab || state.inspectorTab == EditorInspectorTab.CONTROLS) -> EditorInspectorTab.PLANES
+                    mode == WorkspaceMode.MODE_2D && (is3DTab || state.inspectorTab == EditorInspectorTab.PLANES || state.inspectorTab == EditorInspectorTab.CAMERA) -> EditorInspectorTab.LAYERS
                     else -> state.inspectorTab
                 }
                 state.copy(activeProject = updated, inspectorTab = adjustedTab)
@@ -1272,6 +1325,398 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setAssetFilter(type: AssetType?) {
         _uiState.update { it.copy(selectedAssetFilter = type) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 4: Real-Time 3D Engine, GLB/glTF Import, Rigging, Facial & Clips
+    // -------------------------------------------------------------------------
+    fun import3DModelFromSaf(uri: Uri) {
+        val project = _uiState.value.activeProject ?: return
+        viewModelScope.launch {
+            val result = Model3DImportEngine.importModelFromSaf(
+                context = getApplication(),
+                projectId = project.id,
+                sourceUri = uri,
+                existingAssets = assets.value,
+            )
+            result.onSuccess { imported ->
+                if (!imported.isDuplicate) assetRepository.save(imported.asset)
+                commitSceneChange("Import 3D model") {
+                    copy(
+                        scene3D = scene3D.copy(
+                            objects = scene3D.objects + imported.sceneObject,
+                            selectedObjectId = imported.sceneObject.id,
+                        ),
+                    )
+                }
+                val warnNote = if (imported.parsed.warnings.isNotEmpty()) " (${imported.parsed.warnings.size} warning(s))" else ""
+                _events.emit(StudioEvent.Toast("Imported \"${imported.sceneObject.name}\"$warnNote"))
+            }.onFailure { err ->
+                _events.emit(StudioEvent.Toast(err.message ?: "3D model import failed", isError = true))
+            }
+        }
+    }
+
+    fun addStarterMannequin3D() {
+        val project = _uiState.value.activeProject ?: return
+        viewModelScope.launch {
+            val result = Model3DImportEngine.ensureStarterMannequin(getApplication(), project.id)
+            result.onSuccess { imported ->
+                assetRepository.save(imported.asset)
+                val offsetIndex = _uiState.value.scene.scene3D.objects.size
+                val obj = imported.sceneObject.copy(
+                    name = if (offsetIndex == 0) "DXR Mannequin" else "DXR Mannequin ${offsetIndex + 1}",
+                    posX = if (offsetIndex == 0) 0f else (offsetIndex * 0.9f),
+                )
+                commitSceneChange("Add starter mannequin") {
+                    copy(
+                        scene3D = scene3D.copy(
+                            objects = scene3D.objects + obj,
+                            selectedObjectId = obj.id,
+                        ),
+                    )
+                }
+                _events.emit(StudioEvent.Toast("Added real GLB v2 \"${obj.name}\""))
+            }.onFailure { err ->
+                _events.emit(StudioEvent.Toast(err.message ?: "Failed to create starter mannequin", isError = true))
+            }
+        }
+    }
+
+    fun select3DObject(objectId: String) {
+        _uiState.update { st -> st.copy(scene = st.scene.copy(scene3D = st.scene.scene3D.copy(selectedObjectId = objectId))) }
+    }
+
+    fun duplicate3DObject(objectId: String) {
+        val source = _uiState.value.scene.scene3D.objects.firstOrNull { it.id == objectId } ?: return
+        val copy = source.copy(id = UUID.randomUUID().toString(), name = "${source.name} Copy", posX = source.posX + 0.65f)
+        commitSceneChange("Duplicate 3D object") {
+            copy(scene3D = scene3D.copy(objects = scene3D.objects + copy, selectedObjectId = copy.id))
+        }
+    }
+
+    fun delete3DObject(objectId: String) {
+        commitSceneChange("Delete 3D object") {
+            val remaining = scene3D.objects.filterNot { it.id == objectId }
+            copy(
+                scene3D = scene3D.copy(
+                    objects = remaining,
+                    selectedObjectId = if (scene3D.selectedObjectId == objectId) remaining.firstOrNull()?.id else scene3D.selectedObjectId,
+                ),
+            )
+        }
+    }
+
+    fun rename3DObject(objectId: String, newName: String) {
+        commitSceneChange("Rename 3D object") {
+            copy(scene3D = scene3D.copy(objects = scene3D.objects.map { if (it.id == objectId) it.copy(name = newName) else it }))
+        }
+    }
+
+    fun toggle3DObjectVisibility(objectId: String) {
+        commitSceneChange("Toggle 3D visibility") {
+            copy(scene3D = scene3D.copy(objects = scene3D.objects.map { if (it.id == objectId) it.copy(isVisible = !it.isVisible) else it }))
+        }
+    }
+
+    fun toggle3DObjectLock(objectId: String) {
+        commitSceneChange("Toggle 3D lock") {
+            copy(scene3D = scene3D.copy(objects = scene3D.objects.map { if (it.id == objectId) it.copy(isLocked = !it.isLocked) else it }))
+        }
+    }
+
+    fun transform3DObject(objectId: String, transform: Dxr3DSceneObject.() -> Dxr3DSceneObject) {
+        commitSceneChange("Transform 3D object") {
+            copy(
+                scene3D = scene3D.copy(
+                    objects = scene3D.objects.map { if (it.id == objectId && !it.isLocked) it.transform() else it },
+                ),
+            )
+        }
+    }
+
+    fun select3DQualityPreset(preset: Dxr3DQualityPreset) {
+        commitSceneChange("3D quality: ${preset.label}") {
+            copy(scene3D = scene3D.copy(qualityPreset = preset))
+        }
+    }
+
+    fun orbitPanZoom3DCamera(deltaYaw: Float, deltaPitch: Float, zoomFactor: Float, panX: Float, panY: Float) {
+        _uiState.update { st ->
+            val cam = st.scene.scene3D.camera
+            val next = cam.copy(
+                yawDeg = (cam.yawDeg + deltaYaw) % 360f,
+                pitchDeg = (cam.pitchDeg + deltaPitch).coerceIn(-85f, 85f),
+                distance = (cam.distance / zoomFactor.coerceAtLeast(0.1f)).coerceIn(0.4f, 25f),
+                orthoHalfHeight = (cam.orthoHalfHeight / zoomFactor.coerceAtLeast(0.1f)).coerceIn(0.25f, 16f),
+                targetX = cam.targetX + panX,
+                targetY = (cam.targetY + panY).coerceIn(-2f, 5f),
+            )
+            st.copy(scene = st.scene.copy(scene3D = st.scene.scene3D.copy(camera = next)), isDirty = true)
+        }
+        scheduleAutoSave()
+    }
+
+    fun update3DCamera(transform: Dxr3DCamera.() -> Dxr3DCamera) {
+        commitSceneChange("Update 3D camera") {
+            copy(scene3D = scene3D.copy(camera = scene3D.camera.transform()))
+        }
+    }
+
+    fun apply3DCameraPreset(preset: Dxr3DCameraPreset) {
+        commitSceneChange("3D camera: ${preset.label}") {
+            copy(scene3D = scene3D.copy(camera = scene3D.camera.withPreset(preset)))
+        }
+    }
+
+    fun insert3DCameraKeyframe() {
+        val st = _uiState.value
+        val frame = st.timeline.currentFrame
+        val cam = st.scene.scene3D.camera
+        val interp = st.activeInterpolation
+        val newKeys = Camera3DAnimChannel.entries.map { ch ->
+            Camera3DKeyframe(channel = ch, frame = frame, value = Dxr3DAnimationEvaluator.valueOfCameraChannel(cam, ch), interpolation = interp)
+        }
+        commitSceneChange("Keyframe 3D camera") {
+            val active = ensureActive3DClip()
+            val cleaned = active.cameraKeyframes.filterNot { it.frame == frame }
+            val updated = active.copy(cameraKeyframes = (cleaned + newKeys).sortedBy { it.frame })
+            copy(scene3D = replaceOrAddClip(scene3D, updated))
+        }
+    }
+
+    fun select3DBone(bone: HumanoidBone) {
+        _uiState.update { st -> st.copy(scene = st.scene.copy(scene3D = st.scene.scene3D.copy(selectedBone = bone))) }
+    }
+
+    fun update3DBoneTransform(bone: HumanoidBone, transform: BoneTransform) {
+        val targetId = _uiState.value.scene.scene3D.selectedObject?.id ?: return
+        commitSceneChange("Pose ${bone.label}") {
+            copy(
+                scene3D = scene3D.copy(
+                    objects = scene3D.objects.map { obj ->
+                        if (obj.id == targetId && !obj.isLocked) {
+                            obj.copy(activeImportedClipIndex = null, skeletonPose = obj.skeletonPose.withBoneTransform(bone, transform))
+                        } else obj
+                    },
+                ),
+            )
+        }
+    }
+
+    fun reset3DPose() {
+        val targetId = _uiState.value.scene.scene3D.selectedObject?.id ?: return
+        commitSceneChange("Reset 3D pose") {
+            copy(
+                scene3D = scene3D.copy(
+                    objects = scene3D.objects.map { obj ->
+                        if (obj.id == targetId) obj.copy(activeImportedClipIndex = null, skeletonPose = obj.skeletonPose.reset()) else obj
+                    },
+                ),
+            )
+        }
+    }
+
+    fun toggle3DJointLimits(enabled: Boolean) {
+        val targetId = _uiState.value.scene.scene3D.selectedObject?.id ?: return
+        commitSceneChange("Toggle joint limits") {
+            copy(
+                scene3D = scene3D.copy(
+                    objects = scene3D.objects.map { obj ->
+                        if (obj.id == targetId) obj.copy(skeletonPose = obj.skeletonPose.copy(enforceJointLimits = enabled)) else obj
+                    },
+                ),
+            )
+        }
+    }
+
+    fun insert3DBoneKeyframe() {
+        val st = _uiState.value
+        val bone = st.scene.scene3D.selectedBone
+        val obj = st.scene.scene3D.selectedObject ?: return
+        val frame = st.timeline.currentFrame
+        val bt = obj.skeletonPose.transformFor(bone)
+        val kf = BoneKeyframe(bone = bone, frame = frame, transform = bt, interpolation = st.activeInterpolation)
+        commitSceneChange("Keyframe ${bone.label}") {
+            val active = ensureActive3DClip()
+            val cleaned = active.boneKeyframes.filterNot { it.bone == bone && it.frame == frame }
+            val updated = active.copy(boneKeyframes = (cleaned + kf).sortedBy { it.frame })
+            copy(scene3D = replaceOrAddClip(scene3D, updated))
+        }
+    }
+
+    fun apply3DFacialPreset(preset: FacialPreset3D) {
+        val targetId = _uiState.value.scene.scene3D.selectedObject?.id ?: return
+        val weights = DxrFacialController.presetWeights(preset)
+        commitSceneChange("Expression: ${preset.label}") {
+            copy(
+                scene3D = scene3D.copy(
+                    objects = scene3D.objects.map { obj ->
+                        if (obj.id == targetId) obj.copy(facialState = obj.facialState.copy(weights = weights, activePreset = preset)) else obj
+                    },
+                ),
+            )
+        }
+    }
+
+    fun update3DFacialChannel(channel: FacialControlChannel, weight: Float) {
+        val targetId = _uiState.value.scene.scene3D.selectedObject?.id ?: return
+        commitSceneChange("Facial: ${channel.label}") {
+            copy(
+                scene3D = scene3D.copy(
+                    objects = scene3D.objects.map { obj ->
+                        if (obj.id == targetId) obj.copy(facialState = obj.facialState.withWeight(channel, weight)) else obj
+                    },
+                ),
+            )
+        }
+    }
+
+    fun insert3DFacialKeyframe(channel: FacialControlChannel) {
+        val st = _uiState.value
+        val obj = st.scene.scene3D.selectedObject ?: return
+        val frame = st.timeline.currentFrame
+        val kf = FacialKeyframe(channel = channel, frame = frame, weight = obj.facialState.weightOf(channel), interpolation = st.activeInterpolation)
+        commitSceneChange("Keyframe ${channel.label}") {
+            val active = ensureActive3DClip()
+            val cleaned = active.facialKeyframes.filterNot { it.channel == channel && it.frame == frame }
+            val updated = active.copy(facialKeyframes = (cleaned + kf).sortedBy { it.frame })
+            copy(scene3D = replaceOrAddClip(scene3D, updated))
+        }
+    }
+
+    fun update3DMaterial(objectId: String, materialIndex: Int, transform: Dxr3DMaterialOverride.() -> Dxr3DMaterialOverride) {
+        commitSceneChange("Edit PBR material") {
+            copy(
+                scene3D = scene3D.copy(
+                    objects = scene3D.objects.map { obj ->
+                        if (obj.id == objectId) {
+                            obj.copy(
+                                materialOverrides = obj.materialOverrides.map { m ->
+                                    if (m.materialIndex == materialIndex) m.transform() else m
+                                },
+                            )
+                        } else obj
+                    },
+                ),
+            )
+        }
+    }
+
+    fun assign3DMaterialTextureFromSaf(objectId: String, materialIndex: Int, uri: Uri) {
+        val project = _uiState.value.activeProject ?: return
+        viewModelScope.launch {
+            Model3DImportEngine.copyTextureOverrideFromSaf(getApplication(), project.id, uri)
+                .onSuccess { path ->
+                    update3DMaterial(objectId, materialIndex) { copy(overrideBaseColorTexturePath = path) }
+                    _events.emit(StudioEvent.Toast("Applied texture override"))
+                }
+                .onFailure { err ->
+                    _events.emit(StudioEvent.Toast(err.message ?: "Texture load failed", isError = true))
+                }
+        }
+    }
+
+    fun add3DLight(type: Dxr3DLightType) {
+        val light = Dxr3DLight(
+            name = "${type.label} ${_uiState.value.scene.scene3D.lights.size + 1}",
+            type = type,
+            intensity = when (type) {
+                Dxr3DLightType.DIRECTIONAL -> 80_000f
+                Dxr3DLightType.SPOT -> 45_000f
+                Dxr3DLightType.POINT -> 25_000f
+            },
+            castShadows = type == Dxr3DLightType.DIRECTIONAL,
+        )
+        commitSceneChange("Add ${type.label} light") {
+            copy(scene3D = scene3D.copy(lights = scene3D.lights + light))
+        }
+    }
+
+    fun update3DLight(lightId: String, transform: Dxr3DLight.() -> Dxr3DLight) {
+        commitSceneChange("Update light") {
+            copy(scene3D = scene3D.copy(lights = scene3D.lights.map { if (it.id == lightId) it.transform() else it }))
+        }
+    }
+
+    fun delete3DLight(lightId: String) {
+        commitSceneChange("Delete light") {
+            copy(scene3D = scene3D.copy(lights = scene3D.lights.filterNot { it.id == lightId }))
+        }
+    }
+
+    fun update3DEnvironment(transform: Dxr3DEnvironment.() -> Dxr3DEnvironment) {
+        commitSceneChange("Update environment") {
+            copy(scene3D = scene3D.copy(environment = scene3D.environment.transform()))
+        }
+    }
+
+    fun apply3DPresetClip(preset: ClipPresetType) {
+        val fps = _uiState.value.timeline.fps
+        val clip = Dxr3DAnimationEvaluator.createPresetClip(preset, fps)
+        commitSceneChange("Add clip: ${preset.label}") {
+            copy(
+                playbackEndFrame = maxOf(playbackEndFrame ?: clip.durationFrames, clip.durationFrames - 1),
+                scene3D = scene3D.copy(
+                    clips = scene3D.clips + clip,
+                    activeClipId = clip.id,
+                    objects = scene3D.objects.map { obj ->
+                        if (obj.id == scene3D.selectedObject?.id) obj.copy(activeImportedClipIndex = null) else obj
+                    },
+                ),
+            )
+        }
+        viewModelScope.launch {
+            _events.emit(StudioEvent.Toast("Created editable \"${preset.label}\" clip (${clip.boneKeyframes.size + clip.facialKeyframes.size} keys)"))
+        }
+    }
+
+    fun select3DClip(clipId: String) {
+        _uiState.update { st -> st.copy(scene = st.scene.copy(scene3D = st.scene.scene3D.copy(activeClipId = clipId))) }
+    }
+
+    fun duplicate3DClip(clipId: String) {
+        val source = _uiState.value.scene.scene3D.clips.firstOrNull { it.id == clipId } ?: return
+        val copy = source.copy(id = UUID.randomUUID().toString(), name = "${source.name} Copy")
+        commitSceneChange("Duplicate clip") {
+            copy(scene3D = scene3D.copy(clips = scene3D.clips + copy, activeClipId = copy.id))
+        }
+    }
+
+    fun delete3DClip(clipId: String) {
+        commitSceneChange("Delete clip") {
+            val remaining = scene3D.clips.filterNot { it.id == clipId }
+            copy(scene3D = scene3D.copy(clips = remaining, activeClipId = if (scene3D.activeClipId == clipId) remaining.firstOrNull()?.id else scene3D.activeClipId))
+        }
+    }
+
+    fun toggle3DTrackMute(clipId: String, trackId: String) {
+        commitSceneChange("Toggle track mute") {
+            copy(
+                scene3D = scene3D.copy(
+                    clips = scene3D.clips.map { clip ->
+                        if (clip.id == clipId) {
+                            clip.copy(tracks = clip.tracks.map { t -> if (t.id == trackId) t.copy(muted = !t.muted) else t })
+                        } else clip
+                    },
+                ),
+            )
+        }
+    }
+
+    fun selectImportedClip3D(objectId: String, clipIndex: Int?) {
+        commitSceneChange("Select imported glTF clip") {
+            copy(scene3D = scene3D.copy(objects = scene3D.objects.map { if (it.id == objectId) it.copy(activeImportedClipIndex = clipIndex) else it }))
+        }
+    }
+
+    private fun SceneData.ensureActive3DClip(): DxrAnimationClip =
+        scene3D.activeClip ?: DxrAnimationClip(name = "Custom Clip", durationFrames = 60, fps = _uiState.value.timeline.fps)
+
+    private fun replaceOrAddClip(scene3D: studio.dxr.animation.d3.Dxr3DScene, updated: DxrAnimationClip): studio.dxr.animation.d3.Dxr3DScene {
+        val exists = scene3D.clips.any { it.id == updated.id }
+        val nextClips = if (exists) scene3D.clips.map { if (it.id == updated.id) updated else it } else scene3D.clips + updated
+        return scene3D.copy(clips = nextClips, activeClipId = updated.id)
     }
 
     override fun onCleared() {

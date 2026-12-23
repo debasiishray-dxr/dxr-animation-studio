@@ -46,7 +46,7 @@ enum class AssetType(val label: String) {
 data class DxrProject(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val projectVersion: Int = 3,
+    val projectVersion: Int = 4,
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val modifiedAtEpochMs: Long = System.currentTimeMillis(),
     val workspaceMode: WorkspaceMode = WorkspaceMode.MODE_2D,

@@ -104,7 +104,7 @@ class DxrDatabaseMigrationTest {
         rawDb.close()
 
         val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
-            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3)
+            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4)
             .build()
 
         try {
@@ -228,7 +228,7 @@ class DxrDatabaseMigrationTest {
         rawDb.close()
 
         val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
-            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3)
+            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4)
             .build()
 
         try {
@@ -364,13 +364,157 @@ class DxrDatabaseMigrationTest {
 
             val reopened = projectRepo.getById(saved.id)
             assertNotNull(reopened)
-            assertEquals(3, reopened!!.projectVersion)
+            assertEquals(4, reopened!!.projectVersion)
             assertEquals(WorkspaceMode.MODE_2_5D, reopened.workspaceMode)
             assertEquals(scene, reopened.effectiveScene)
 
             val reopenedAssets = assetRepo.assets.first()
             assertEquals(1, reopenedAssets.size)
             assertEquals(asset, reopenedAssets.first())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun migration3To4_preservesPhase3SceneAndAdds3DSummaryColumns() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_dxr_3_4.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val rawDb = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `projects` (
+                `id` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `projectVersion` INTEGER NOT NULL,
+                `createdAtEpochMs` INTEGER NOT NULL,
+                `modifiedAtEpochMs` INTEGER NOT NULL,
+                `workspaceMode` TEXT NOT NULL,
+                `renderMode` TEXT NOT NULL,
+                `widthPx` INTEGER NOT NULL,
+                `heightPx` INTEGER NOT NULL,
+                `frameRate` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL,
+                `thumbnailPath` TEXT,
+                `assetIdsJson` TEXT NOT NULL,
+                `sceneJson` TEXT NOT NULL DEFAULT '',
+                `schemaVersion` INTEGER NOT NULL DEFAULT 3,
+                `depthPlaneCount` INTEGER NOT NULL DEFAULT 3,
+                `cameraKeyframeCount` INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `assets` (
+                `id` TEXT NOT NULL,
+                `projectId` TEXT,
+                `displayName` TEXT NOT NULL,
+                `uriString` TEXT NOT NULL,
+                `mimeType` TEXT NOT NULL,
+                `assetType` TEXT NOT NULL,
+                `sizeBytes` INTEGER NOT NULL,
+                `importedAtEpochMs` INTEGER NOT NULL,
+                `localFilePath` TEXT,
+                `widthPx` INTEGER NOT NULL DEFAULT 0,
+                `heightPx` INTEGER NOT NULL DEFAULT 0,
+                `hasAlpha` INTEGER NOT NULL DEFAULT 0,
+                `contentHash` TEXT,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        rawDb.execSQL(
+            """
+            INSERT INTO `projects` VALUES (
+                'p3-proj', 'Phase 3 Parallax', 3, 1700000000000, 1700000005000,
+                'MODE_2_5D', 'BALANCED', 1920, 1080, 24, 10000, NULL, '[]',
+                '{"schemaVersion":3,"depthEnabled":true}', 3, 3, 2
+            )
+            """.trimIndent(),
+        )
+        rawDb.version = 3
+        rawDb.close()
+
+        val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
+            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4)
+            .build()
+
+        try {
+            val repo = ProjectRepository(migratedDb.projectDao())
+            val loaded = repo.getById("p3-proj")
+            assertNotNull(loaded)
+            assertEquals("Phase 3 Parallax", loaded!!.name)
+            assertEquals(WorkspaceMode.MODE_2_5D, loaded.workspaceMode)
+            assertTrue(loaded.effectiveScene.scene3D.objects.isEmpty())
+            assertTrue(loaded.effectiveScene.scene3D.lights.isNotEmpty())
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun repositoryRoundTrip_persistsFull3DSceneObjectsRigFacialClipsAndLights() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, DxrDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val projectRepo = ProjectRepository(db.projectDao())
+            val clip = studio.dxr.animation.d3.Dxr3DAnimationEvaluator.createPresetClip(
+                studio.dxr.animation.d3.ClipPresetType.HAND_WAVE,
+                fps = 24,
+            )
+            val scene3D = studio.dxr.animation.d3.Dxr3DScene(
+                objects = listOf(
+                    studio.dxr.animation.d3.Dxr3DSceneObject(
+                        id = "obj_hero",
+                        name = "Hero GLB",
+                        localFilePath = "/tmp/hero.glb",
+                        posX = 0.5f,
+                        rotYDeg = 35f,
+                        hasSkinning = true,
+                        hasInverseBindMatrices = true,
+                        skeletonPose = studio.dxr.animation.d3.SkeletonPose().withBoneTransform(
+                            studio.dxr.animation.d3.HumanoidBone.HEAD,
+                            studio.dxr.animation.d3.BoneTransform(rotYDeg = 22f),
+                        ),
+                        facialState = studio.dxr.animation.d3.FacialAnimationState3D(
+                            weights = mapOf(studio.dxr.animation.d3.FacialControlChannel.SMILE.name to 0.85f),
+                            activePreset = studio.dxr.animation.d3.FacialPreset3D.HAPPY,
+                        ),
+                    ),
+                ),
+                selectedObjectId = "obj_hero",
+                selectedBone = studio.dxr.animation.d3.HumanoidBone.HEAD,
+                clips = listOf(clip),
+                activeClipId = clip.id,
+                qualityPreset = studio.dxr.animation.d3.Dxr3DQualityPreset.STUDIO,
+            )
+            val saved = projectRepo.save(
+                DxrProject(
+                    id = "proj-3d-rt",
+                    name = "3D Studio Scene",
+                    workspaceMode = WorkspaceMode.MODE_3D,
+                    scene = SceneData(schemaVersion = 4, scene3D = scene3D),
+                ),
+            )
+            val reopened = projectRepo.getById(saved.id)
+            assertNotNull(reopened)
+            assertEquals(4, reopened!!.projectVersion)
+            assertEquals(WorkspaceMode.MODE_3D, reopened.workspaceMode)
+            assertEquals(1, reopened.effectiveScene.scene3D.objects.size)
+            assertEquals(22f, reopened.effectiveScene.scene3D.objects.first().skeletonPose.transformFor(studio.dxr.animation.d3.HumanoidBone.HEAD).rotYDeg, 0.01f)
+            assertEquals(0.85f, reopened.effectiveScene.scene3D.objects.first().facialState.weightOf(studio.dxr.animation.d3.FacialControlChannel.SMILE), 0.01f)
+            assertEquals(clip.id, reopened.effectiveScene.scene3D.activeClipId)
+            assertEquals(studio.dxr.animation.d3.Dxr3DQualityPreset.STUDIO, reopened.effectiveScene.scene3D.qualityPreset)
         } finally {
             db.close()
         }

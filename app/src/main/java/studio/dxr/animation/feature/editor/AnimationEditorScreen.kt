@@ -84,12 +84,68 @@ import studio.dxr.animation.core.EditorInspectorTab
 import studio.dxr.animation.core.StudioUiState
 import studio.dxr.animation.core.TimelineChannelMode
 import studio.dxr.animation.core.WorkspaceMode
+import studio.dxr.animation.d3.BoneTransform
+import studio.dxr.animation.d3.Clips3DPanel
+import studio.dxr.animation.d3.ClipPresetType
+import studio.dxr.animation.d3.Dxr3DCamera
+import studio.dxr.animation.d3.Dxr3DCameraPreset
+import studio.dxr.animation.d3.Dxr3DEnvironment
+import studio.dxr.animation.d3.Dxr3DLight
+import studio.dxr.animation.d3.Dxr3DLightType
+import studio.dxr.animation.d3.Dxr3DMaterialOverride
+import studio.dxr.animation.d3.Dxr3DQualityPreset
+import studio.dxr.animation.d3.Dxr3DSceneObject
+import studio.dxr.animation.d3.Dxr3DViewport
+import studio.dxr.animation.d3.Facial3DPanel
+import studio.dxr.animation.d3.FacialControlChannel
+import studio.dxr.animation.d3.FacialPreset3D
+import studio.dxr.animation.d3.HumanoidBone
+import studio.dxr.animation.d3.MaterialsLights3DPanel
+import studio.dxr.animation.d3.Rig3DPanel
+import studio.dxr.animation.d3.Scene3DHierarchyPanel
 import studio.dxr.animation.theme.DxrCyan
 import studio.dxr.animation.theme.DxrInkPrimary
 import studio.dxr.animation.theme.DxrMagenta
 import studio.dxr.animation.theme.DxrRed
 import studio.dxr.animation.theme.DxrWarning
 import studio.dxr.animation.ui.DxrGradientButton
+
+data class Editor3DActions(
+    val onImportModel: () -> Unit = {},
+    val onAddStarterMannequin: () -> Unit = {},
+    val onSelectObject: (String) -> Unit = {},
+    val onDuplicateObject: (String) -> Unit = {},
+    val onDeleteObject: (String) -> Unit = {},
+    val onRenameObject: (String, String) -> Unit = { _, _ -> },
+    val onToggleVisibility: (String) -> Unit = {},
+    val onToggleLock: (String) -> Unit = {},
+    val onTransformObject: (String, Dxr3DSceneObject.() -> Dxr3DSceneObject) -> Unit = { _, _ -> },
+    val onSelectQuality: (Dxr3DQualityPreset) -> Unit = {},
+    val onOrbitPanZoom: (Float, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
+    val onUpdateCamera: (Dxr3DCamera.() -> Dxr3DCamera) -> Unit = {},
+    val onApplyCameraPreset: (Dxr3DCameraPreset) -> Unit = {},
+    val onInsertCameraKeyframe: () -> Unit = {},
+    val onSelectBone: (HumanoidBone) -> Unit = {},
+    val onUpdateBone: (HumanoidBone, BoneTransform) -> Unit = { _, _ -> },
+    val onResetPose: () -> Unit = {},
+    val onToggleJointLimits: (Boolean) -> Unit = {},
+    val onInsertBoneKeyframe: () -> Unit = {},
+    val onSelectFacialPreset: (FacialPreset3D) -> Unit = {},
+    val onUpdateFacialChannel: (FacialControlChannel, Float) -> Unit = { _, _ -> },
+    val onInsertFacialKeyframe: (FacialControlChannel) -> Unit = {},
+    val onUpdateMaterial: (String, Int, Dxr3DMaterialOverride.() -> Dxr3DMaterialOverride) -> Unit = { _, _, _ -> },
+    val onPickTextureForMaterial: (String, Int) -> Unit = { _, _ -> },
+    val onAddLight: (Dxr3DLightType) -> Unit = {},
+    val onUpdateLight: (String, Dxr3DLight.() -> Dxr3DLight) -> Unit = { _, _ -> },
+    val onDeleteLight: (String) -> Unit = {},
+    val onUpdateEnvironment: (Dxr3DEnvironment.() -> Dxr3DEnvironment) -> Unit = {},
+    val onApplyPresetClip: (ClipPresetType) -> Unit = {},
+    val onSelectClip: (String) -> Unit = {},
+    val onDuplicateClip: (String) -> Unit = {},
+    val onDeleteClip: (String) -> Unit = {},
+    val onToggleTrackMute: (String, String) -> Unit = { _, _ -> },
+    val onSelectImportedClip: (String, Int?) -> Unit = { _, _ -> },
+)
 
 @Composable
 fun AnimationEditorScreen(
@@ -167,6 +223,7 @@ fun AnimationEditorScreen(
     onDeleteCameraKeyframe: () -> Unit = {},
     onDuplicateCameraKeyframe: () -> Unit = {},
     onClearCameraKeyframes: () -> Unit = {},
+    actions3D: Editor3DActions = Editor3DActions(),
     modifier: Modifier = Modifier,
 ) {
     val project = state.activeProject
@@ -226,7 +283,16 @@ fun AnimationEditorScreen(
                         .weight(1f)
                         .fillMaxHeight(),
                 ) {
-                    if (project.workspaceMode == WorkspaceMode.MODE_2_5D) {
+                    if (project.workspaceMode == WorkspaceMode.MODE_3D) {
+                        Dxr3DViewport(
+                            scene3D = state.scene.scene3D,
+                            evaluatedFrame = state.evaluated3DFrame,
+                            onOrbitPanZoom = actions3D.onOrbitPanZoom,
+                            onImportModel = actions3D.onImportModel,
+                            onAddStarterMannequin = actions3D.onAddStarterMannequin,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else if (project.workspaceMode == WorkspaceMode.MODE_2_5D) {
                         InteractiveCanvas25D(
                             project = project,
                             evaluated = state.evaluatedScene25D,
@@ -334,6 +400,7 @@ fun AnimationEditorScreen(
                             onDeleteCameraKeyframe = onDeleteCameraKeyframe,
                             onDuplicateCameraKeyframe = onDuplicateCameraKeyframe,
                             onClearCameraKeyframes = onClearCameraKeyframes,
+                            actions3D = actions3D,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(260.dp),
@@ -404,6 +471,7 @@ fun AnimationEditorScreen(
                         onDeleteCameraKeyframe = onDeleteCameraKeyframe,
                         onDuplicateCameraKeyframe = onDuplicateCameraKeyframe,
                         onClearCameraKeyframes = onClearCameraKeyframes,
+                        actions3D = actions3D,
                         modifier = Modifier
                             .width(if (isExtraWide) 356.dp else 316.dp)
                             .fillMaxHeight()
@@ -478,19 +546,28 @@ private fun EditorInspectorPane(
     onDeleteCameraKeyframe: () -> Unit,
     onDuplicateCameraKeyframe: () -> Unit,
     onClearCameraKeyframes: () -> Unit,
+    actions3D: Editor3DActions = Editor3DActions(),
     modifier: Modifier = Modifier,
 ) {
     val is25D = workspaceMode == WorkspaceMode.MODE_2_5D
-    val tabs = if (is25D) {
-        listOf(
+    val is3D = workspaceMode == WorkspaceMode.MODE_3D
+    val tabs = when {
+        is3D -> listOf(
+            EditorInspectorTab.SCENE_3D,
+            EditorInspectorTab.RIG_3D,
+            EditorInspectorTab.FACE_3D,
+            EditorInspectorTab.LOOKS_3D,
+            EditorInspectorTab.CLIPS_3D,
+            EditorInspectorTab.TIMELINE,
+        )
+        is25D -> listOf(
             EditorInspectorTab.PLANES,
             EditorInspectorTab.CAMERA,
             EditorInspectorTab.LAYERS,
             EditorInspectorTab.CONTROLS,
             EditorInspectorTab.TIMELINE,
         )
-    } else {
-        listOf(
+        else -> listOf(
             EditorInspectorTab.LAYERS,
             EditorInspectorTab.CONTROLS,
             EditorInspectorTab.TIMELINE,
@@ -533,6 +610,63 @@ private fun EditorInspectorPane(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         when (state.inspectorTab) {
+            EditorInspectorTab.SCENE_3D -> Scene3DHierarchyPanel(
+                scene3D = state.scene.scene3D,
+                onImportModel = actions3D.onImportModel,
+                onAddStarterMannequin = actions3D.onAddStarterMannequin,
+                onSelectObject = actions3D.onSelectObject,
+                onDuplicateObject = actions3D.onDuplicateObject,
+                onDeleteObject = actions3D.onDeleteObject,
+                onRenameObject = actions3D.onRenameObject,
+                onToggleVisibility = actions3D.onToggleVisibility,
+                onToggleLock = actions3D.onToggleLock,
+                onTransformObject = actions3D.onTransformObject,
+                onSelectQuality = actions3D.onSelectQuality,
+                modifier = Modifier.weight(1f),
+            )
+            EditorInspectorTab.RIG_3D -> Rig3DPanel(
+                scene3D = state.scene.scene3D,
+                onSelectBone = actions3D.onSelectBone,
+                onUpdateBone = actions3D.onUpdateBone,
+                onResetPose = actions3D.onResetPose,
+                onToggleJointLimits = actions3D.onToggleJointLimits,
+                onInsertBoneKeyframe = actions3D.onInsertBoneKeyframe,
+                modifier = Modifier.weight(1f),
+            )
+            EditorInspectorTab.FACE_3D -> Facial3DPanel(
+                scene3D = state.scene.scene3D,
+                onSelectPreset = actions3D.onSelectFacialPreset,
+                onUpdateChannel = actions3D.onUpdateFacialChannel,
+                onInsertFacialKeyframe = actions3D.onInsertFacialKeyframe,
+                modifier = Modifier.weight(1f),
+            )
+            EditorInspectorTab.LOOKS_3D -> MaterialsLights3DPanel(
+                scene3D = state.scene.scene3D,
+                onUpdateMaterial = actions3D.onUpdateMaterial,
+                onPickTextureForMaterial = actions3D.onPickTextureForMaterial,
+                onUpdateCamera = actions3D.onUpdateCamera,
+                onApplyCameraPreset = actions3D.onApplyCameraPreset,
+                onInsertCameraKeyframe = actions3D.onInsertCameraKeyframe,
+                onUpdateLight = actions3D.onUpdateLight,
+                onAddLight = actions3D.onAddLight,
+                onDeleteLight = actions3D.onDeleteLight,
+                onUpdateEnvironment = actions3D.onUpdateEnvironment,
+                modifier = Modifier.weight(1f),
+            )
+            EditorInspectorTab.CLIPS_3D -> Clips3DPanel(
+                scene3D = state.scene.scene3D,
+                currentFrame = state.timeline.currentFrame,
+                activeInterpolation = state.activeInterpolation,
+                onSelectInterpolation = onSelectInterpolation,
+                onApplyPresetClip = actions3D.onApplyPresetClip,
+                onSelectClip = actions3D.onSelectClip,
+                onDuplicateClip = actions3D.onDuplicateClip,
+                onDeleteClip = actions3D.onDeleteClip,
+                onToggleTrackMute = actions3D.onToggleTrackMute,
+                onSelectImportedClip = actions3D.onSelectImportedClip,
+                onSeekFrame = onSeekFrame,
+                modifier = Modifier.weight(1f),
+            )
             EditorInspectorTab.PLANES -> DepthPlanesInspectorPanel(
                 scene = state.scene,
                 selectedPlaneId = state.selectedPlaneId,

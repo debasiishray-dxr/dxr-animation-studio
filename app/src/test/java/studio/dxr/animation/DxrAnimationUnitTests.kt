@@ -35,7 +35,7 @@ class DxrAnimationUnitTests {
         assertTrue(ProjectValidator.validateProject(project) is ValidationResult.Valid)
         assertEquals("1920×1080", project.resolutionLabel)
         assertEquals(288, project.totalFrames)
-        assertEquals(3, project.projectVersion)
+        assertEquals(4, project.projectVersion)
     }
 
     @Test
