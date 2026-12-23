@@ -24,6 +24,10 @@ data class ProjectEntity(
     val durationMs: Long,
     val thumbnailPath: String?,
     val assetIdsJson: String,
+    val sceneJson: String = "",
+    val schemaVersion: Int = 3,
+    val depthPlaneCount: Int = 3,
+    val cameraKeyframeCount: Int = 0,
 )
 
 @Entity(tableName = "assets")
@@ -36,6 +40,11 @@ data class AssetEntity(
     val assetType: String,
     val sizeBytes: Long,
     val importedAtEpochMs: Long,
+    val localFilePath: String? = null,
+    val widthPx: Int = 0,
+    val heightPx: Int = 0,
+    val hasAlpha: Boolean = false,
+    val contentHash: String? = null,
 )
 
 @Dao

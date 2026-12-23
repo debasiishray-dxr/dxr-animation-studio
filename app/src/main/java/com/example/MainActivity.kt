@@ -137,6 +137,14 @@ private fun DxrStudioRoot(
         }
     }
 
+    val importCharacterImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importCharacterImageToEditor(uri, assignToSelectedLayer = false)
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
@@ -282,24 +290,80 @@ private fun DxrStudioRoot(
 
                             StudioDestination.ANIMATION_EDITOR -> AnimationEditorScreen(
                                 state = state,
+                                imageAssets = assets,
                                 onCreateProject = { viewModel.setNewProjectDialogVisible(true) },
+                                onImportImage = {
+                                    importCharacterImageLauncher.launch(arrayOf("image/png", "image/jpeg", "image/webp", "image/*"))
+                                },
+                                onSaveProject = { viewModel.saveActiveProject(showFeedback = true) },
+                                onUndo = viewModel::undo,
+                                onRedo = viewModel::redo,
                                 onSwitchMode = viewModel::switchWorkspaceMode,
                                 onSelectTool = viewModel::selectTool,
+                                onTogglePivotMode = viewModel::togglePivotEditMode,
                                 onSelectRigPart = viewModel::selectRigPart,
-                                onSelectExpression = viewModel::selectExpression,
                                 onToggleGrid = viewModel::toggleGrid,
                                 onToggleBackdrop = viewModel::toggleBackdrop,
                                 onZoomIn = { viewModel.adjustZoom(0.2f) },
                                 onZoomOut = { viewModel.adjustZoom(-0.2f) },
-                                onResetZoom = viewModel::resetZoom,
-                                onToggleRigPanel = viewModel::toggleRigPanel,
+                                onResetFit = viewModel::resetViewportFit,
+                                onPanAndZoom = viewModel::panAndZoomViewport,
+                                onSelectInspectorTab = viewModel::setInspectorTab,
+                                onSelectLayer = viewModel::selectLayer,
+                                onAddBlankLayer = { viewModel.addBlankLayer() },
+                                onCreatePuppet = viewModel::createStandardPuppet,
+                                onDuplicateLayer = viewModel::duplicateLayer,
+                                onDeleteLayer = viewModel::deleteLayer,
+                                onRenameLayer = viewModel::renameLayer,
+                                onToggleLayerVisibility = viewModel::toggleLayerVisibility,
+                                onToggleLayerLock = viewModel::toggleLayerLock,
+                                onReorderLayer = viewModel::moveLayerOrder,
+                                onAssignParent = viewModel::reassignParent,
+                                onAssignAsset = viewModel::assignAssetToLayer,
+                                onBeginTransform = viewModel::beginTransformGesture,
+                                onTransformLayer = viewModel::updateLayerTransformLive,
+                                onEndTransform = viewModel::endTransformGesture,
+                                onResetLayerTransform = viewModel::resetLayerTransform,
+                                onSetExpression = viewModel::setFacialExpression,
+                                onSetMouth = viewModel::setMouthState,
                                 onPlay = viewModel::play,
                                 onPause = viewModel::pause,
                                 onStop = viewModel::stopPlayback,
+                                onToggleLoop = viewModel::toggleLoopPlayback,
                                 onSeekFrame = viewModel::seekToFrame,
                                 onTimelineZoom = viewModel::setTimelineZoom,
-                                onSelectTrack = viewModel::selectTrack,
-                                onToggleKeyframe = viewModel::toggleKeyframeAtCurrentFrame,
+                                onSelectProperty = viewModel::selectProperty,
+                                onSelectKeyframe = viewModel::selectKeyframe,
+                                onInsertKeyframe = { viewModel.insertKeyframeAtCurrentFrame() },
+                                onDeleteKeyframe = viewModel::deleteSelectedKeyframe,
+                                onDuplicateKeyframe = viewModel::duplicateSelectedKeyframeToCurrentFrame,
+                                onSelectInterpolation = viewModel::selectInterpolationMode,
+                                onToggleDepthPreview = viewModel::toggleDepthPreview,
+                                onToggleDepthEnabled = viewModel::toggleDepthEnabled,
+                                onSelectPlane = viewModel::selectDepthPlane,
+                                onCreatePlane = viewModel::createDepthPlane,
+                                onRenamePlane = viewModel::renameDepthPlane,
+                                onDeletePlane = viewModel::deleteDepthPlane,
+                                onUpdatePlaneLive = viewModel::updateDepthPlaneLive,
+                                onTogglePlaneVisibility = viewModel::togglePlaneVisibility,
+                                onTogglePlaneLock = viewModel::togglePlaneLock,
+                                onMoveLayerToPlane = viewModel::moveLayerToPlane,
+                                onAssignBlendMode = viewModel::assignLayerBlendMode,
+                                onAutoSeparateDepth = viewModel::autoSeparateCharacterDepth,
+                                onUpdateCameraLive = viewModel::updateCameraLive,
+                                onCameraPanZoom = viewModel::cameraPanZoomLive,
+                                onApplyCameraPreset = viewModel::applyCameraPreset,
+                                onApplyMotionPreset = viewModel::applyCameraMotionPreset,
+                                onResetCamera = viewModel::resetCamera,
+                                onCenterCamera = viewModel::centerCameraScene,
+                                onFitCamera = viewModel::fitCameraScene,
+                                onSelectTimelineChannel = viewModel::setTimelineChannelMode,
+                                onSelectCameraProperty = viewModel::selectCameraProperty,
+                                onSelectCameraKeyframe = viewModel::selectCameraKeyframe,
+                                onInsertCameraKeyframe = { viewModel.insertCameraKeyframeAtCurrentFrame() },
+                                onDeleteCameraKeyframe = viewModel::deleteSelectedCameraKeyframe,
+                                onDuplicateCameraKeyframe = viewModel::duplicateSelectedCameraKeyframeToCurrentFrame,
+                                onClearCameraKeyframes = viewModel::clearCameraKeyframes,
                             )
 
                             StudioDestination.ASSET_LIBRARY -> AssetLibraryScreen(

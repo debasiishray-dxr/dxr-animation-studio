@@ -2,6 +2,7 @@ package studio.dxr.animation.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import studio.dxr.animation.animation.SceneData
 import studio.dxr.animation.core.AssetReference
 import studio.dxr.animation.core.AssetType
 import studio.dxr.animation.core.DxrProject
@@ -17,14 +18,32 @@ class ProjectRepository(private val dao: ProjectDao) {
 
     suspend fun getById(id: String): DxrProject? = dao.getProjectById(id)?.toDomain()
 
-    suspend fun save(project: DxrProject) {
-        dao.insertProject(project.copy(modifiedAtEpochMs = System.currentTimeMillis()).toEntity())
+    suspend fun save(project: DxrProject): DxrProject {
+        val scene = project.scene ?: SceneData()
+        val stamped = project.copy(
+            projectVersion = maxOf(project.projectVersion, 3),
+            modifiedAtEpochMs = System.currentTimeMillis(),
+            scene = scene,
+        )
+        dao.insertProject(stamped.toEntity())
+        return stamped
     }
 
     suspend fun updateWorkspaceMode(project: DxrProject, mode: WorkspaceMode): DxrProject {
         val updated = project.copy(
             workspaceMode = mode,
             modifiedAtEpochMs = System.currentTimeMillis(),
+        )
+        dao.updateProject(updated.toEntity())
+        return updated
+    }
+
+    suspend fun updateScene(project: DxrProject, scene: SceneData, assetIds: List<String> = project.assetIds): DxrProject {
+        val updated = project.copy(
+            projectVersion = maxOf(project.projectVersion, 3),
+            modifiedAtEpochMs = System.currentTimeMillis(),
+            assetIds = assetIds.distinct(),
+            scene = scene,
         )
         dao.updateProject(updated.toEntity())
         return updated
@@ -48,6 +67,7 @@ class ProjectRepository(private val dao: ProjectDao) {
         durationMs = durationMs,
         thumbnailPath = thumbnailPath,
         assetIds = ProjectSerializer.assetIdsFromJson(assetIdsJson),
+        scene = ProjectSerializer.sceneFromJson(sceneJson),
     )
 
     private fun DxrProject.toEntity(): ProjectEntity = ProjectEntity(
@@ -64,6 +84,10 @@ class ProjectRepository(private val dao: ProjectDao) {
         durationMs = durationMs,
         thumbnailPath = thumbnailPath,
         assetIdsJson = ProjectSerializer.assetIdsToJson(assetIds),
+        sceneJson = ProjectSerializer.sceneToJson(scene ?: SceneData()),
+        schemaVersion = 3,
+        depthPlaneCount = (scene?.depthPlanes?.size ?: 3),
+        cameraKeyframeCount = (scene?.cameraKeyframes?.size ?: 0),
     )
 }
 
@@ -90,6 +114,11 @@ class AssetRepository(private val dao: AssetDao) {
         assetType = runCatching { AssetType.valueOf(assetType) }.getOrDefault(AssetType.OTHER),
         sizeBytes = sizeBytes,
         importedAtEpochMs = importedAtEpochMs,
+        localFilePath = localFilePath,
+        widthPx = widthPx,
+        heightPx = heightPx,
+        hasAlpha = hasAlpha,
+        contentHash = contentHash,
     )
 
     private fun AssetReference.toEntity(): AssetEntity = AssetEntity(
@@ -101,5 +130,10 @@ class AssetRepository(private val dao: AssetDao) {
         assetType = assetType.name,
         sizeBytes = sizeBytes,
         importedAtEpochMs = importedAtEpochMs,
+        localFilePath = localFilePath,
+        widthPx = widthPx,
+        heightPx = heightPx,
+        hasAlpha = hasAlpha,
+        contentHash = contentHash,
     )
 }

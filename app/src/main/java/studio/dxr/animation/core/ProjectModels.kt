@@ -3,6 +3,7 @@ package studio.dxr.animation.core
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import studio.dxr.animation.animation.SceneData
 import java.util.UUID
 
 enum class WorkspaceMode(
@@ -10,8 +11,8 @@ enum class WorkspaceMode(
     val shortLabel: String,
     val description: String,
 ) {
-    MODE_2D("2D Animation", "2D", "Layered cutout, puppet rigs, motion-comic FX"),
-    MODE_2_5D("2.5D Parallax", "2.5D", "Multi-plane depth composition & dynamic camera"),
+    MODE_2D("2D Animation", "2D", "Layered cutout, puppet rigs, keyframe playback"),
+    MODE_2_5D("2.5D Parallax", "2.5D", "Depth metadata ready for future multi-plane compositing"),
     MODE_3D("3D Studio", "3D", "Independent 3D pipeline prepared for Filament & GLB/glTF"),
 }
 
@@ -45,7 +46,7 @@ enum class AssetType(val label: String) {
 data class DxrProject(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val projectVersion: Int = 1,
+    val projectVersion: Int = 3,
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val modifiedAtEpochMs: Long = System.currentTimeMillis(),
     val workspaceMode: WorkspaceMode = WorkspaceMode.MODE_2D,
@@ -56,12 +57,17 @@ data class DxrProject(
     val durationMs: Long = 10_000L,
     val thumbnailPath: String? = null,
     val assetIds: List<String> = emptyList(),
+    // Nullable/defaulted so Phase 1 JSON payloads load cleanly without failure
+    val scene: SceneData? = null,
 ) {
     val totalFrames: Int
         get() = ((durationMs / 1000.0) * frameRate).toInt().coerceAtLeast(1)
 
     val resolutionLabel: String
         get() = "${widthPx}×${heightPx}"
+
+    val effectiveScene: SceneData
+        get() = scene ?: SceneData()
 }
 
 @JsonClass(generateAdapter = true)
@@ -74,6 +80,12 @@ data class AssetReference(
     val assetType: AssetType,
     val sizeBytes: Long = 0L,
     val importedAtEpochMs: Long = System.currentTimeMillis(),
+    // Phase 2 managed storage metadata (defaults preserve Phase 1 compatibility)
+    val localFilePath: String? = null,
+    val widthPx: Int = 0,
+    val heightPx: Int = 0,
+    val hasAlpha: Boolean = false,
+    val contentHash: String? = null,
 )
 
 sealed interface ValidationResult {
@@ -82,7 +94,7 @@ sealed interface ValidationResult {
 }
 
 object ProjectValidator {
-    val supportedFrameRates = listOf(12, 15, 24, 25, 30, 60)
+    val supportedFrameRates = listOf(12, 24, 25, 30, 60)
 
     fun validateProjectName(name: String): ValidationResult {
         val trimmed = name.trim()
@@ -134,6 +146,7 @@ object ProjectSerializer {
     }
 
     private val projectAdapter by lazy { moshi.adapter(DxrProject::class.java).indent("  ") }
+    private val sceneAdapter by lazy { moshi.adapter(SceneData::class.java) }
     private val stringListAdapter by lazy {
         val type = com.squareup.moshi.Types.newParameterizedType(List::class.java, String::class.java)
         moshi.adapter<List<String>>(type)
@@ -142,7 +155,29 @@ object ProjectSerializer {
     fun toJson(project: DxrProject): String = projectAdapter.toJson(project)
 
     fun fromJson(json: String): Result<DxrProject> = runCatching {
-        projectAdapter.fromJson(json) ?: error("Invalid DXR project JSON payload")
+        val parsed = projectAdapter.fromJson(json) ?: error("Invalid DXR project JSON payload")
+        // Upgrade Phase 1 & Phase 2 projects safely into memory without discarding metadata
+        val baseScene = parsed.scene ?: SceneData()
+        val normalizedScene = if (baseScene.depthPlanes.isEmpty()) {
+            baseScene.copy(depthPlanes = studio.dxr.animation.animation.DxrDepthPlane.defaultPlanes())
+        } else {
+            baseScene
+        }
+        parsed.copy(scene = normalizedScene)
+    }
+
+    fun sceneToJson(scene: SceneData): String = sceneAdapter.toJson(scene)
+
+    fun sceneFromJson(json: String): SceneData {
+        if (json.isBlank()) return SceneData()
+        return runCatching {
+            val parsed = sceneAdapter.fromJson(json) ?: SceneData()
+            if (parsed.depthPlanes.isEmpty()) {
+                parsed.copy(depthPlanes = studio.dxr.animation.animation.DxrDepthPlane.defaultPlanes())
+            } else {
+                parsed
+            }
+        }.getOrDefault(SceneData())
     }
 
     fun assetIdsToJson(ids: List<String>): String = stringListAdapter.toJson(ids)

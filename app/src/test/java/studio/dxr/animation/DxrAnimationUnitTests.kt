@@ -35,7 +35,7 @@ class DxrAnimationUnitTests {
         assertTrue(ProjectValidator.validateProject(project) is ValidationResult.Valid)
         assertEquals("1920×1080", project.resolutionLabel)
         assertEquals(288, project.totalFrames)
-        assertEquals(1, project.projectVersion)
+        assertEquals(3, project.projectVersion)
     }
 
     @Test
@@ -65,7 +65,7 @@ class DxrAnimationUnitTests {
         )
         val json = ProjectSerializer.toJson(original)
         val decoded = ProjectSerializer.fromJson(json).getOrThrow()
-        assertEquals(original, decoded)
+        assertEquals(original.copy(scene = original.effectiveScene), decoded)
     }
 
     @Test
