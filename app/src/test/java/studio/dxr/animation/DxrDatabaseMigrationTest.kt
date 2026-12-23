@@ -104,7 +104,7 @@ class DxrDatabaseMigrationTest {
         rawDb.close()
 
         val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
-            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4)
+            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6)
             .build()
 
         try {
@@ -228,7 +228,7 @@ class DxrDatabaseMigrationTest {
         rawDb.close()
 
         val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
-            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4)
+            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6)
             .build()
 
         try {
@@ -364,7 +364,7 @@ class DxrDatabaseMigrationTest {
 
             val reopened = projectRepo.getById(saved.id)
             assertNotNull(reopened)
-            assertEquals(4, reopened!!.projectVersion)
+            assertEquals(6, reopened!!.projectVersion)
             assertEquals(WorkspaceMode.MODE_2_5D, reopened.workspaceMode)
             assertEquals(scene, reopened.effectiveScene)
 
@@ -442,7 +442,7 @@ class DxrDatabaseMigrationTest {
         rawDb.close()
 
         val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
-            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4)
+            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6)
             .build()
 
         try {
@@ -508,13 +508,334 @@ class DxrDatabaseMigrationTest {
             )
             val reopened = projectRepo.getById(saved.id)
             assertNotNull(reopened)
-            assertEquals(4, reopened!!.projectVersion)
+            assertEquals(6, reopened!!.projectVersion)
             assertEquals(WorkspaceMode.MODE_3D, reopened.workspaceMode)
             assertEquals(1, reopened.effectiveScene.scene3D.objects.size)
             assertEquals(22f, reopened.effectiveScene.scene3D.objects.first().skeletonPose.transformFor(studio.dxr.animation.d3.HumanoidBone.HEAD).rotYDeg, 0.01f)
             assertEquals(0.85f, reopened.effectiveScene.scene3D.objects.first().facialState.weightOf(studio.dxr.animation.d3.FacialControlChannel.SMILE), 0.01f)
             assertEquals(clip.id, reopened.effectiveScene.scene3D.activeClipId)
             assertEquals(studio.dxr.animation.d3.Dxr3DQualityPreset.STUDIO, reopened.effectiveScene.scene3D.qualityPreset)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun migration4To5_preservesPhase4SceneAndAddsAudioSummaryColumns() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_dxr_4_5.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val rawDb = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `projects` (
+                `id` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `projectVersion` INTEGER NOT NULL,
+                `createdAtEpochMs` INTEGER NOT NULL,
+                `modifiedAtEpochMs` INTEGER NOT NULL,
+                `workspaceMode` TEXT NOT NULL,
+                `renderMode` TEXT NOT NULL,
+                `widthPx` INTEGER NOT NULL,
+                `heightPx` INTEGER NOT NULL,
+                `frameRate` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL,
+                `thumbnailPath` TEXT,
+                `assetIdsJson` TEXT NOT NULL,
+                `sceneJson` TEXT NOT NULL DEFAULT '',
+                `schemaVersion` INTEGER NOT NULL DEFAULT 4,
+                `depthPlaneCount` INTEGER NOT NULL DEFAULT 3,
+                `cameraKeyframeCount` INTEGER NOT NULL DEFAULT 0,
+                `model3DCount` INTEGER NOT NULL DEFAULT 0,
+                `animationClipCount` INTEGER NOT NULL DEFAULT 0,
+                `hasSkeleton` INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `assets` (
+                `id` TEXT NOT NULL,
+                `projectId` TEXT,
+                `displayName` TEXT NOT NULL,
+                `uriString` TEXT NOT NULL,
+                `mimeType` TEXT NOT NULL,
+                `assetType` TEXT NOT NULL,
+                `sizeBytes` INTEGER NOT NULL,
+                `importedAtEpochMs` INTEGER NOT NULL,
+                `localFilePath` TEXT,
+                `widthPx` INTEGER NOT NULL DEFAULT 0,
+                `heightPx` INTEGER NOT NULL DEFAULT 0,
+                `hasAlpha` INTEGER NOT NULL DEFAULT 0,
+                `contentHash` TEXT,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        rawDb.execSQL(
+            """
+            INSERT INTO `projects` VALUES (
+                'p4-proj', 'Phase 4 3D', 4, 1700000000000, 1700000005000,
+                'MODE_3D', 'BALANCED', 1920, 1080, 24, 10000, NULL, '[]',
+                '{"schemaVersion":4}', 4, 3, 0, 1, 1, 1
+            )
+            """.trimIndent(),
+        )
+        rawDb.version = 4
+        rawDb.close()
+
+        val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
+            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6)
+            .build()
+
+        try {
+            val repo = ProjectRepository(migratedDb.projectDao())
+            val loaded = repo.getById("p4-proj")
+            assertNotNull(loaded)
+            assertEquals("Phase 4 3D", loaded!!.name)
+            assertEquals(3, loaded.effectiveScene.audioScene.tracks.size)
+            assertTrue(loaded.effectiveScene.audioScene.beatMarkers.isEmpty())
+            assertEquals(studio.dxr.animation.audio.LipSyncMode.MANUAL, loaded.effectiveScene.facialTimeline.lipSyncMode)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun repositoryRoundTrip_persistsFullAudioClipsBeatsVisemesExpressionsEyesAndLipSync() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, DxrDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = ProjectRepository(db.projectDao())
+            val audioScene = studio.dxr.animation.audio.DxrAudioScene(
+                clips = listOf(
+                    studio.dxr.animation.audio.AudioClip(
+                        id = "clip-vox",
+                        assetId = "asset-vox",
+                        displayName = "lead_vocal.wav",
+                        localFilePath = "/tmp/lead_vocal.wav",
+                        role = studio.dxr.animation.audio.AudioTrackRole.VOCAL,
+                        trackId = studio.dxr.animation.audio.DxrAudioScene.VOCAL_TRACK_ID,
+                        startMs = 250L,
+                        trimStartMs = 100L,
+                        trimEndMs = 4500L,
+                        durationMs = 5000L,
+                        volume = 0.85f,
+                    ),
+                ),
+                selectedClipId = "clip-vox",
+                beatMarkers = listOf(
+                    studio.dxr.animation.audio.AudioBeatMarker(id = "b1", timeMs = 500L, strength = 0.9f, isManual = true),
+                ),
+                singingModeEnabled = true,
+                singingIntensity = 0.88f,
+                snapToBeats = true,
+            )
+            val facial = studio.dxr.animation.facial.DxrFacialTimeline(
+                lipSyncMode = studio.dxr.animation.audio.LipSyncMode.AMPLITUDE,
+                visemeKeyframes = listOf(
+                    studio.dxr.animation.facial.VisemeKeyframe(frame = 12, viseme = studio.dxr.animation.facial.DxrViseme.A_I),
+                ),
+                expressionKeyframes = listOf(
+                    studio.dxr.animation.facial.ExpressionKeyframe(frame = 0, expression = studio.dxr.animation.facial.UnifiedExpression.SINGING, intensity = 0.9f),
+                ),
+                eyeKeyframes = listOf(
+                    studio.dxr.animation.facial.EyeKeyframe(frame = 6, lookX = -0.5f, blinkLeft = 1f, blinkRight = 1f),
+                ),
+                phonemeSegments = listOf(
+                    studio.dxr.animation.facial.PhonemeSegment(phoneme = "AA", startMs = 200L, endMs = 420L),
+                ),
+            )
+            val saved = repo.save(
+                DxrProject(
+                    id = "proj-p5-rt",
+                    name = "Music Video v5",
+                    workspaceMode = WorkspaceMode.MODE_2_5D,
+                    scene = SceneData(schemaVersion = 5, audioScene = audioScene, facialTimeline = facial),
+                ),
+            )
+            val reopened = repo.getById(saved.id)
+            assertNotNull(reopened)
+            assertEquals(6, reopened!!.projectVersion)
+            assertEquals(1, reopened.effectiveScene.audioScene.clips.size)
+            assertEquals(250L, reopened.effectiveScene.audioScene.clips.first().startMs)
+            assertTrue(reopened.effectiveScene.audioScene.singingModeEnabled)
+            assertEquals(studio.dxr.animation.audio.LipSyncMode.AMPLITUDE, reopened.effectiveScene.facialTimeline.lipSyncMode)
+            assertEquals(1, reopened.effectiveScene.facialTimeline.visemeKeyframes.size)
+            assertEquals(1, reopened.effectiveScene.facialTimeline.expressionKeyframes.size)
+            assertEquals(1, reopened.effectiveScene.facialTimeline.eyeKeyframes.size)
+            assertEquals(1, reopened.effectiveScene.facialTimeline.phonemeSegments.size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun migration5To6_preservesPhase5SceneAndAddsCompositionSummaryColumns() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_dxr_5_6.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val rawDb = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `projects` (
+                `id` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `projectVersion` INTEGER NOT NULL,
+                `createdAtEpochMs` INTEGER NOT NULL,
+                `modifiedAtEpochMs` INTEGER NOT NULL,
+                `workspaceMode` TEXT NOT NULL,
+                `renderMode` TEXT NOT NULL,
+                `widthPx` INTEGER NOT NULL,
+                `heightPx` INTEGER NOT NULL,
+                `frameRate` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL,
+                `thumbnailPath` TEXT,
+                `assetIdsJson` TEXT NOT NULL,
+                `sceneJson` TEXT NOT NULL DEFAULT '',
+                `schemaVersion` INTEGER NOT NULL DEFAULT 5,
+                `depthPlaneCount` INTEGER NOT NULL DEFAULT 3,
+                `cameraKeyframeCount` INTEGER NOT NULL DEFAULT 0,
+                `model3DCount` INTEGER NOT NULL DEFAULT 0,
+                `animationClipCount` INTEGER NOT NULL DEFAULT 0,
+                `hasSkeleton` INTEGER NOT NULL DEFAULT 0,
+                `audioClipCount` INTEGER NOT NULL DEFAULT 0,
+                `beatMarkerCount` INTEGER NOT NULL DEFAULT 0,
+                `hasLipSync` INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `assets` (
+                `id` TEXT NOT NULL,
+                `projectId` TEXT,
+                `displayName` TEXT NOT NULL,
+                `uriString` TEXT NOT NULL,
+                `mimeType` TEXT NOT NULL,
+                `assetType` TEXT NOT NULL,
+                `sizeBytes` INTEGER NOT NULL,
+                `importedAtEpochMs` INTEGER NOT NULL,
+                `localFilePath` TEXT,
+                `widthPx` INTEGER NOT NULL DEFAULT 0,
+                `heightPx` INTEGER NOT NULL DEFAULT 0,
+                `hasAlpha` INTEGER NOT NULL DEFAULT 0,
+                `contentHash` TEXT,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        rawDb.execSQL(
+            """
+            INSERT INTO `projects` VALUES (
+                'p5-proj', 'Phase 5 Audio', 5, 1700000000000, 1700000005000,
+                'MODE_2_5D', 'BALANCED', 1920, 1080, 30, 10000, NULL, '[]',
+                '{"schemaVersion":5}', 5, 3, 0, 0, 0, 0, 1, 4, 1
+            )
+            """.trimIndent(),
+        )
+        rawDb.version = 5
+        rawDb.close()
+
+        val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
+            .addMigrations(
+                DxrDatabase.MIGRATION_1_2,
+                DxrDatabase.MIGRATION_2_3,
+                DxrDatabase.MIGRATION_3_4,
+                DxrDatabase.MIGRATION_4_5,
+                DxrDatabase.MIGRATION_5_6,
+            )
+            .build()
+
+        try {
+            val repo = ProjectRepository(migratedDb.projectDao())
+            val loaded = repo.getById("p5-proj")
+            assertNotNull(loaded)
+            assertEquals("Phase 5 Audio", loaded!!.name)
+            assertEquals(7, loaded.effectiveScene.composition.tracks.size)
+            assertTrue(loaded.effectiveScene.composition.lyrics.isEmpty())
+            assertEquals(studio.dxr.animation.video.ExportResolutionPreset.P1080, loaded.effectiveScene.exportSettings.resolution)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun repositoryRoundTrip_persistsFullCompositionLyricsTransitionsEffectsAndExportSettings() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, DxrDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = ProjectRepository(db.projectDao())
+            val comp = studio.dxr.animation.video.DxrComposition(
+                id = "comp-mv",
+                name = "Music Video Final",
+                durationMs = 15_000L,
+                lyrics = listOf(
+                    studio.dxr.animation.video.DxrLyricCue(
+                        id = "l1",
+                        text = "DXR Studios Live",
+                        startMs = 500L,
+                        endMs = 4_000L,
+                        animation = studio.dxr.animation.video.TextAnimationType.WORD_REVEAL,
+                    ),
+                ),
+                transitions = listOf(
+                    studio.dxr.animation.video.DxrTransitionSpec(
+                        id = "t1",
+                        type = studio.dxr.animation.video.DxrTransitionType.FADE_TO_BLACK,
+                        startMs = 0L,
+                        durationMs = 800L,
+                    ),
+                ),
+                globalEffects = listOf(
+                    studio.dxr.animation.video.DxrEffectSpec(
+                        id = "fx1",
+                        type = studio.dxr.animation.video.DxrEffectType.SPEED_LINES,
+                        intensity = 0.72f,
+                        keyframes = listOf(studio.dxr.animation.video.DxrEffectKeyframe(timeMs = 1000L, value = 0.9f)),
+                    ),
+                ),
+            )
+            val exp = studio.dxr.animation.video.DxrExportSettings(
+                outputFileName = "my_music_video",
+                resolution = studio.dxr.animation.video.ExportResolutionPreset.P720,
+                fps = 24,
+                quality = studio.dxr.animation.video.ExportQualityPreset.HIGH,
+                includeAudio = true,
+            )
+            val saved = repo.save(
+                DxrProject(
+                    id = "proj-p6-rt",
+                    name = "Music Video v6",
+                    workspaceMode = WorkspaceMode.MODE_2_5D,
+                    scene = SceneData(schemaVersion = 6, composition = comp, exportSettings = exp),
+                ),
+            )
+            val reopened = repo.getById(saved.id)
+            assertNotNull(reopened)
+            assertEquals(6, reopened!!.projectVersion)
+            assertEquals(1, reopened.effectiveScene.composition.lyrics.size)
+            assertEquals("DXR Studios Live", reopened.effectiveScene.composition.lyrics.first().text)
+            assertEquals(studio.dxr.animation.video.TextAnimationType.WORD_REVEAL, reopened.effectiveScene.composition.lyrics.first().animation)
+            assertEquals(studio.dxr.animation.video.DxrTransitionType.FADE_TO_BLACK, reopened.effectiveScene.composition.transitions.first().type)
+            assertEquals(studio.dxr.animation.video.DxrEffectType.SPEED_LINES, reopened.effectiveScene.composition.globalEffects.first().type)
+            assertEquals(1, reopened.effectiveScene.composition.globalEffects.first().keyframes.size)
+            assertEquals(studio.dxr.animation.video.ExportResolutionPreset.P720, reopened.effectiveScene.exportSettings.resolution)
+            assertEquals(24, reopened.effectiveScene.exportSettings.fps)
         } finally {
             db.close()
         }

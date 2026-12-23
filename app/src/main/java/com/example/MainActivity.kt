@@ -70,12 +70,19 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import studio.dxr.animation.core.AssetReference
 import studio.dxr.animation.core.DxrProject
 import studio.dxr.animation.core.StudioDestination
 import studio.dxr.animation.core.StudioEvent
+import studio.dxr.animation.core.StudioUiState
 import studio.dxr.animation.core.StudioViewModel
 import studio.dxr.animation.feature.assets.AssetLibraryScreen
 import studio.dxr.animation.feature.character.CharacterStudioScreen
+import studio.dxr.animation.audio.AudioStudioActions
+import studio.dxr.animation.audio.AudioTrackRole
+import studio.dxr.animation.video.CompositionTimelineOps
+import studio.dxr.animation.video.ExportManagerScreen
+import studio.dxr.animation.video.ProductionStudioActions
 import studio.dxr.animation.feature.editor.AnimationEditorScreen
 import studio.dxr.animation.feature.editor.Editor3DActions
 import studio.dxr.animation.feature.home.HomeScreen
@@ -147,6 +154,31 @@ private fun DxrStudioRoot(
     }
 
     var pendingTextureTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var pendingAudioRole by remember { mutableStateOf(AudioTrackRole.MUSIC) }
+
+    val importAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importAudioFromSaf(uri, pendingAudioRole)
+        }
+    }
+
+    val importPhonemeCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importPhonemeCsvFromSaf(uri)
+        }
+    }
+
+    val createExportMp4Launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("video/mp4"),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.setExportDestinationUri(uri)
+        }
+    }
 
     val importModel3DLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -309,123 +341,27 @@ private fun DxrStudioRoot(
                                 onUpdateCustomSpec = viewModel::updateCustomCharacter,
                             )
 
-                            StudioDestination.ANIMATION_EDITOR -> AnimationEditorScreen(
+                            StudioDestination.ANIMATION_EDITOR -> AnimationEditorDestination(
+                                viewModel = viewModel,
                                 state = state,
                                 imageAssets = assets,
-                                onCreateProject = { viewModel.setNewProjectDialogVisible(true) },
                                 onImportImage = {
                                     importCharacterImageLauncher.launch(arrayOf("image/png", "image/jpeg", "image/webp", "image/*"))
                                 },
-                                onSaveProject = { viewModel.saveActiveProject(showFeedback = true) },
-                                onUndo = viewModel::undo,
-                                onRedo = viewModel::redo,
-                                onSwitchMode = viewModel::switchWorkspaceMode,
-                                onSelectTool = viewModel::selectTool,
-                                onTogglePivotMode = viewModel::togglePivotEditMode,
-                                onSelectRigPart = viewModel::selectRigPart,
-                                onToggleGrid = viewModel::toggleGrid,
-                                onToggleBackdrop = viewModel::toggleBackdrop,
-                                onZoomIn = { viewModel.adjustZoom(0.2f) },
-                                onZoomOut = { viewModel.adjustZoom(-0.2f) },
-                                onResetFit = viewModel::resetViewportFit,
-                                onPanAndZoom = viewModel::panAndZoomViewport,
-                                onSelectInspectorTab = viewModel::setInspectorTab,
-                                onSelectLayer = viewModel::selectLayer,
-                                onAddBlankLayer = { viewModel.addBlankLayer() },
-                                onCreatePuppet = viewModel::createStandardPuppet,
-                                onDuplicateLayer = viewModel::duplicateLayer,
-                                onDeleteLayer = viewModel::deleteLayer,
-                                onRenameLayer = viewModel::renameLayer,
-                                onToggleLayerVisibility = viewModel::toggleLayerVisibility,
-                                onToggleLayerLock = viewModel::toggleLayerLock,
-                                onReorderLayer = viewModel::moveLayerOrder,
-                                onAssignParent = viewModel::reassignParent,
-                                onAssignAsset = viewModel::assignAssetToLayer,
-                                onBeginTransform = viewModel::beginTransformGesture,
-                                onTransformLayer = viewModel::updateLayerTransformLive,
-                                onEndTransform = viewModel::endTransformGesture,
-                                onResetLayerTransform = viewModel::resetLayerTransform,
-                                onSetExpression = viewModel::setFacialExpression,
-                                onSetMouth = viewModel::setMouthState,
-                                onPlay = viewModel::play,
-                                onPause = viewModel::pause,
-                                onStop = viewModel::stopPlayback,
-                                onToggleLoop = viewModel::toggleLoopPlayback,
-                                onSeekFrame = viewModel::seekToFrame,
-                                onTimelineZoom = viewModel::setTimelineZoom,
-                                onSelectProperty = viewModel::selectProperty,
-                                onSelectKeyframe = viewModel::selectKeyframe,
-                                onInsertKeyframe = { viewModel.insertKeyframeAtCurrentFrame() },
-                                onDeleteKeyframe = viewModel::deleteSelectedKeyframe,
-                                onDuplicateKeyframe = viewModel::duplicateSelectedKeyframeToCurrentFrame,
-                                onSelectInterpolation = viewModel::selectInterpolationMode,
-                                onToggleDepthPreview = viewModel::toggleDepthPreview,
-                                onToggleDepthEnabled = viewModel::toggleDepthEnabled,
-                                onSelectPlane = viewModel::selectDepthPlane,
-                                onCreatePlane = viewModel::createDepthPlane,
-                                onRenamePlane = viewModel::renameDepthPlane,
-                                onDeletePlane = viewModel::deleteDepthPlane,
-                                onUpdatePlaneLive = viewModel::updateDepthPlaneLive,
-                                onTogglePlaneVisibility = viewModel::togglePlaneVisibility,
-                                onTogglePlaneLock = viewModel::togglePlaneLock,
-                                onMoveLayerToPlane = viewModel::moveLayerToPlane,
-                                onAssignBlendMode = viewModel::assignLayerBlendMode,
-                                onAutoSeparateDepth = viewModel::autoSeparateCharacterDepth,
-                                onUpdateCameraLive = viewModel::updateCameraLive,
-                                onCameraPanZoom = viewModel::cameraPanZoomLive,
-                                onApplyCameraPreset = viewModel::applyCameraPreset,
-                                onApplyMotionPreset = viewModel::applyCameraMotionPreset,
-                                onResetCamera = viewModel::resetCamera,
-                                onCenterCamera = viewModel::centerCameraScene,
-                                onFitCamera = viewModel::fitCameraScene,
-                                onSelectTimelineChannel = viewModel::setTimelineChannelMode,
-                                onSelectCameraProperty = viewModel::selectCameraProperty,
-                                onSelectCameraKeyframe = viewModel::selectCameraKeyframe,
-                                onInsertCameraKeyframe = { viewModel.insertCameraKeyframeAtCurrentFrame() },
-                                onDeleteCameraKeyframe = viewModel::deleteSelectedCameraKeyframe,
-                                onDuplicateCameraKeyframe = viewModel::duplicateSelectedCameraKeyframeToCurrentFrame,
-                                onClearCameraKeyframes = viewModel::clearCameraKeyframes,
-                                actions3D = Editor3DActions(
-                                    onImportModel = {
-                                        importModel3DLauncher.launch(arrayOf("model/gltf-binary", "model/gltf+json", "application/octet-stream", "*/*"))
-                                    },
-                                    onAddStarterMannequin = viewModel::addStarterMannequin3D,
-                                    onSelectObject = viewModel::select3DObject,
-                                    onDuplicateObject = viewModel::duplicate3DObject,
-                                    onDeleteObject = viewModel::delete3DObject,
-                                    onRenameObject = viewModel::rename3DObject,
-                                    onToggleVisibility = viewModel::toggle3DObjectVisibility,
-                                    onToggleLock = viewModel::toggle3DObjectLock,
-                                    onTransformObject = viewModel::transform3DObject,
-                                    onSelectQuality = viewModel::select3DQualityPreset,
-                                    onOrbitPanZoom = viewModel::orbitPanZoom3DCamera,
-                                    onUpdateCamera = viewModel::update3DCamera,
-                                    onApplyCameraPreset = viewModel::apply3DCameraPreset,
-                                    onInsertCameraKeyframe = viewModel::insert3DCameraKeyframe,
-                                    onSelectBone = viewModel::select3DBone,
-                                    onUpdateBone = viewModel::update3DBoneTransform,
-                                    onResetPose = viewModel::reset3DPose,
-                                    onToggleJointLimits = viewModel::toggle3DJointLimits,
-                                    onInsertBoneKeyframe = viewModel::insert3DBoneKeyframe,
-                                    onSelectFacialPreset = viewModel::apply3DFacialPreset,
-                                    onUpdateFacialChannel = viewModel::update3DFacialChannel,
-                                    onInsertFacialKeyframe = viewModel::insert3DFacialKeyframe,
-                                    onUpdateMaterial = viewModel::update3DMaterial,
-                                    onPickTextureForMaterial = { objId, matIdx ->
-                                        pendingTextureTarget = objId to matIdx
-                                        importMaterialTextureLauncher.launch(arrayOf("image/png", "image/jpeg", "image/webp", "image/*"))
-                                    },
-                                    onAddLight = viewModel::add3DLight,
-                                    onUpdateLight = viewModel::update3DLight,
-                                    onDeleteLight = viewModel::delete3DLight,
-                                    onUpdateEnvironment = viewModel::update3DEnvironment,
-                                    onApplyPresetClip = viewModel::apply3DPresetClip,
-                                    onSelectClip = viewModel::select3DClip,
-                                    onDuplicateClip = viewModel::duplicate3DClip,
-                                    onDeleteClip = viewModel::delete3DClip,
-                                    onToggleTrackMute = viewModel::toggle3DTrackMute,
-                                    onSelectImportedClip = viewModel::selectImportedClip3D,
-                                ),
+                                onImportModel3D = {
+                                    importModel3DLauncher.launch(arrayOf("model/gltf-binary", "model/gltf+json", "application/octet-stream", "*/*"))
+                                },
+                                onPickTextureForMaterial = { objId, matIdx ->
+                                    pendingTextureTarget = objId to matIdx
+                                    importMaterialTextureLauncher.launch(arrayOf("image/png", "image/jpeg", "image/webp", "image/*"))
+                                },
+                                onImportAudio = { role ->
+                                    pendingAudioRole = role
+                                    importAudioLauncher.launch(arrayOf("audio/*", "application/ogg", "application/octet-stream", "*/*"))
+                                },
+                                onImportPhonemeCsv = {
+                                    importPhonemeCsvLauncher.launch(arrayOf("text/csv", "text/plain", "*/*"))
+                                },
                             )
 
                             StudioDestination.ASSET_LIBRARY -> AssetLibraryScreen(
@@ -465,6 +401,27 @@ private fun DxrStudioRoot(
         }
     }
 
+    if (state.showExportManager && state.activeProject != null) {
+        val activeProj = state.activeProject!!
+        val effDuration = CompositionTimelineOps.computeEffectiveDurationMs(state.scene.composition, activeProj.durationMs)
+        Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            ExportManagerScreen(
+                projectName = activeProj.name,
+                durationMs = effDuration,
+                audioClipCount = state.scene.audioScene.clips.size,
+                settings = state.scene.exportSettings,
+                exportResult = state.exportResult,
+                onUpdateSettings = viewModel::updateExportSettings,
+                onPickDestination = {
+                    createExportMp4Launcher.launch(state.scene.exportSettings.sanitizedMp4FileName())
+                },
+                onStartExport = viewModel::startMp4Export,
+                onCancelExport = viewModel::cancelMp4Export,
+                onBack = viewModel::closeExportManager,
+            )
+        }
+    }
+
     if (state.showNewProjectDialog) {
         NewProjectDialog(
             onDismiss = { viewModel.setNewProjectDialogVisible(false) },
@@ -472,6 +429,230 @@ private fun DxrStudioRoot(
         )
     }
 }
+
+@Composable
+private fun AnimationEditorDestination(
+    viewModel: StudioViewModel,
+    state: StudioUiState,
+    imageAssets: List<AssetReference>,
+    onImportImage: () -> Unit,
+    onImportModel3D: () -> Unit,
+    onPickTextureForMaterial: (String, Int) -> Unit,
+    onImportAudio: (AudioTrackRole) -> Unit,
+    onImportPhonemeCsv: () -> Unit,
+) {
+    val actions3D = remember(viewModel, onImportModel3D, onPickTextureForMaterial) {
+        buildEditor3DActions(viewModel, onImportModel3D, onPickTextureForMaterial)
+    }
+    val audioActions = remember(viewModel, onImportAudio, onImportPhonemeCsv) {
+        buildAudioStudioActions(viewModel, onImportAudio, onImportPhonemeCsv)
+    }
+    val productionActions = remember(viewModel) {
+        buildProductionStudioActions(viewModel)
+    }
+    AnimationEditorScreen(
+        state = state,
+        imageAssets = imageAssets,
+        onCreateProject = { viewModel.setNewProjectDialogVisible(true) },
+        onImportImage = onImportImage,
+        onSaveProject = { viewModel.saveActiveProject(showFeedback = true) },
+        onUndo = viewModel::undo,
+        onRedo = viewModel::redo,
+        onSwitchMode = viewModel::switchWorkspaceMode,
+        onSelectTool = viewModel::selectTool,
+        onTogglePivotMode = viewModel::togglePivotEditMode,
+        onSelectRigPart = viewModel::selectRigPart,
+        onToggleGrid = viewModel::toggleGrid,
+        onToggleBackdrop = viewModel::toggleBackdrop,
+        onZoomIn = { viewModel.adjustZoom(0.2f) },
+        onZoomOut = { viewModel.adjustZoom(-0.2f) },
+        onResetFit = viewModel::resetViewportFit,
+        onPanAndZoom = viewModel::panAndZoomViewport,
+        onSelectInspectorTab = viewModel::setInspectorTab,
+        onSelectLayer = viewModel::selectLayer,
+        onAddBlankLayer = { viewModel.addBlankLayer() },
+        onCreatePuppet = viewModel::createStandardPuppet,
+        onDuplicateLayer = viewModel::duplicateLayer,
+        onDeleteLayer = viewModel::deleteLayer,
+        onRenameLayer = viewModel::renameLayer,
+        onToggleLayerVisibility = viewModel::toggleLayerVisibility,
+        onToggleLayerLock = viewModel::toggleLayerLock,
+        onReorderLayer = viewModel::moveLayerOrder,
+        onAssignParent = viewModel::reassignParent,
+        onAssignAsset = viewModel::assignAssetToLayer,
+        onBeginTransform = viewModel::beginTransformGesture,
+        onTransformLayer = viewModel::updateLayerTransformLive,
+        onEndTransform = viewModel::endTransformGesture,
+        onResetLayerTransform = viewModel::resetLayerTransform,
+        onSetExpression = viewModel::setFacialExpression,
+        onSetMouth = viewModel::setMouthState,
+        onPlay = viewModel::play,
+        onPause = viewModel::pause,
+        onStop = viewModel::stopPlayback,
+        onToggleLoop = viewModel::toggleLoopPlayback,
+        onSeekFrame = viewModel::seekToFrame,
+        onTimelineZoom = viewModel::setTimelineZoom,
+        onSelectProperty = viewModel::selectProperty,
+        onSelectKeyframe = viewModel::selectKeyframe,
+        onInsertKeyframe = { viewModel.insertKeyframeAtCurrentFrame() },
+        onDeleteKeyframe = viewModel::deleteSelectedKeyframe,
+        onDuplicateKeyframe = viewModel::duplicateSelectedKeyframeToCurrentFrame,
+        onSelectInterpolation = viewModel::selectInterpolationMode,
+        onToggleDepthPreview = viewModel::toggleDepthPreview,
+        onToggleDepthEnabled = viewModel::toggleDepthEnabled,
+        onSelectPlane = viewModel::selectDepthPlane,
+        onCreatePlane = viewModel::createDepthPlane,
+        onRenamePlane = viewModel::renameDepthPlane,
+        onDeletePlane = viewModel::deleteDepthPlane,
+        onUpdatePlaneLive = viewModel::updateDepthPlaneLive,
+        onTogglePlaneVisibility = viewModel::togglePlaneVisibility,
+        onTogglePlaneLock = viewModel::togglePlaneLock,
+        onMoveLayerToPlane = viewModel::moveLayerToPlane,
+        onAssignBlendMode = viewModel::assignLayerBlendMode,
+        onAutoSeparateDepth = viewModel::autoSeparateCharacterDepth,
+        onUpdateCameraLive = viewModel::updateCameraLive,
+        onCameraPanZoom = viewModel::cameraPanZoomLive,
+        onApplyCameraPreset = viewModel::applyCameraPreset,
+        onApplyMotionPreset = viewModel::applyCameraMotionPreset,
+        onResetCamera = viewModel::resetCamera,
+        onCenterCamera = viewModel::centerCameraScene,
+        onFitCamera = viewModel::fitCameraScene,
+        onSelectTimelineChannel = viewModel::setTimelineChannelMode,
+        onSelectCameraProperty = viewModel::selectCameraProperty,
+        onSelectCameraKeyframe = viewModel::selectCameraKeyframe,
+        onInsertCameraKeyframe = { viewModel.insertCameraKeyframeAtCurrentFrame() },
+        onDeleteCameraKeyframe = viewModel::deleteSelectedCameraKeyframe,
+        onDuplicateCameraKeyframe = viewModel::duplicateSelectedCameraKeyframeToCurrentFrame,
+        onClearCameraKeyframes = viewModel::clearCameraKeyframes,
+        actions3D = actions3D,
+        audioActions = audioActions,
+        productionActions = productionActions,
+    )
+}
+
+private fun buildEditor3DActions(
+    viewModel: StudioViewModel,
+    onImportModel3D: () -> Unit,
+    onPickTextureForMaterial: (String, Int) -> Unit,
+): Editor3DActions = Editor3DActions(
+    onImportModel = onImportModel3D,
+    onAddStarterMannequin = viewModel::addStarterMannequin3D,
+    onSelectObject = viewModel::select3DObject,
+    onDuplicateObject = viewModel::duplicate3DObject,
+    onDeleteObject = viewModel::delete3DObject,
+    onRenameObject = viewModel::rename3DObject,
+    onToggleVisibility = viewModel::toggle3DObjectVisibility,
+    onToggleLock = viewModel::toggle3DObjectLock,
+    onTransformObject = viewModel::transform3DObject,
+    onSelectQuality = viewModel::select3DQualityPreset,
+    onOrbitPanZoom = viewModel::orbitPanZoom3DCamera,
+    onUpdateCamera = viewModel::update3DCamera,
+    onApplyCameraPreset = viewModel::apply3DCameraPreset,
+    onInsertCameraKeyframe = viewModel::insert3DCameraKeyframe,
+    onSelectBone = viewModel::select3DBone,
+    onUpdateBone = viewModel::update3DBoneTransform,
+    onResetPose = viewModel::reset3DPose,
+    onToggleJointLimits = viewModel::toggle3DJointLimits,
+    onInsertBoneKeyframe = viewModel::insert3DBoneKeyframe,
+    onSelectFacialPreset = viewModel::apply3DFacialPreset,
+    onUpdateFacialChannel = viewModel::update3DFacialChannel,
+    onInsertFacialKeyframe = viewModel::insert3DFacialKeyframe,
+    onUpdateMaterial = viewModel::update3DMaterial,
+    onPickTextureForMaterial = onPickTextureForMaterial,
+    onAddLight = viewModel::add3DLight,
+    onUpdateLight = viewModel::update3DLight,
+    onDeleteLight = viewModel::delete3DLight,
+    onUpdateEnvironment = viewModel::update3DEnvironment,
+    onApplyPresetClip = viewModel::apply3DPresetClip,
+    onSelectClip = viewModel::select3DClip,
+    onDuplicateClip = viewModel::duplicate3DClip,
+    onDeleteClip = viewModel::delete3DClip,
+    onToggleTrackMute = viewModel::toggle3DTrackMute,
+    onSelectImportedClip = viewModel::selectImportedClip3D,
+)
+
+private fun buildAudioStudioActions(
+    viewModel: StudioViewModel,
+    onImportAudio: (AudioTrackRole) -> Unit,
+    onImportPhonemeCsv: () -> Unit,
+): AudioStudioActions = AudioStudioActions(
+    onImportAudio = onImportAudio,
+    onImportPhonemeCsv = onImportPhonemeCsv,
+    onSelectClip = viewModel::selectAudioClip,
+    onDeleteClip = viewModel::deleteAudioClip,
+    onUpdateClip = viewModel::updateAudioClip,
+    onUpdateTrack = viewModel::updateAudioTrack,
+    onSetMasterVolume = viewModel::setMasterVolume,
+    onToggleMasterMute = viewModel::toggleMasterMute,
+    onToggleSync = viewModel::toggleAudioSync,
+    onSetWaveformZoom = viewModel::setWaveformZoom,
+    onSetFrameRate = viewModel::setProjectFrameRate,
+    onToggleSingingMode = viewModel::toggleSingingMode,
+    onSetSingingIntensity = viewModel::setSingingIntensity,
+    onSetBeatDanceStrength = viewModel::setBeatDanceStrength,
+    onSelectLipSyncMode = viewModel::selectLipSyncMode,
+    onSelectViseme = viewModel::selectViseme,
+    onInsertVisemeKeyframe = viewModel::insertVisemeKeyframe,
+    onDeleteVisemeKeyframe = viewModel::deleteVisemeKeyframe,
+    onUpdateAmplitudeConfig = viewModel::updateAmplitudeConfig,
+    onSetFacialTransitionFrames = viewModel::setFacialTransitionFrames,
+    onSetFacialSmoothing = viewModel::setFacialSmoothing,
+    onAddPhonemeSegment = viewModel::addPhonemeSegment,
+    onUpdatePhonemeViseme = viewModel::updatePhonemeViseme,
+    onDeletePhonemeSegment = viewModel::deletePhonemeSegment,
+    onBakePhonemesToVisemes = viewModel::bakePhonemesToVisemes,
+    onSelectExpression = viewModel::selectUnifiedExpression,
+    onSetExpressionIntensity = viewModel::setUnifiedExpressionIntensity,
+    onInsertExpressionKeyframe = viewModel::insertExpressionKeyframe,
+    onDeleteExpressionKeyframe = viewModel::deleteExpressionKeyframe,
+    onSetEyeGaze = viewModel::setEyeGaze,
+    onTriggerManualBlink = viewModel::triggerManualBlink,
+    onInsertEyeKeyframe = viewModel::insertEyeKeyframe,
+    onUpdateAutoBlink = viewModel::updateAutoBlinkConfig,
+    onAnalyzeActiveAudio = viewModel::analyzeActiveAudio,
+    onAddManualBeat = viewModel::addManualBeatMarker,
+    onDeleteBeat = viewModel::deleteBeatMarker,
+    onClearBeats = viewModel::clearAllBeats,
+    onToggleSnapToBeats = viewModel::toggleSnapToBeats,
+    onUpdateBeatRule = viewModel::updateBeatRule,
+    onGenerateBeatKeyframes = viewModel::generateBeatKeyframes,
+    onPlay = viewModel::play,
+    onPause = viewModel::pause,
+    onStop = viewModel::stopPlayback,
+    onToggleLoop = viewModel::toggleLoopPlayback,
+    onSeekFrame = viewModel::seekToFrame,
+)
+
+private fun buildProductionStudioActions(
+    viewModel: StudioViewModel,
+): ProductionStudioActions = ProductionStudioActions(
+    onOpenExportManager = viewModel::openExportManager,
+    onAddClip = viewModel::addCompositionClip,
+    onRemoveClip = viewModel::removeCompositionClip,
+    onMoveClip = viewModel::moveCompositionClip,
+    onTrimClip = viewModel::trimCompositionClip,
+    onSplitClipAtPlayhead = viewModel::splitCompositionClipAtPlayhead,
+    onDuplicateClip = viewModel::duplicateCompositionClip,
+    onUpdateClipSpeed = viewModel::updateCompositionClipSpeed,
+    onReorderTrack = viewModel::reorderCompositionTrack,
+    onToggleTrackMute = viewModel::toggleCompositionTrackMute,
+    onToggleTrackVisible = viewModel::toggleCompositionTrackVisible,
+    onToggleTrackLock = viewModel::toggleCompositionTrackLock,
+    onUpdateTrackVolume = viewModel::updateCompositionTrackVolume,
+    onUpdateTrackOpacity = viewModel::updateCompositionTrackOpacity,
+    onSetPreviewQuality = viewModel::setPreviewQuality,
+    onAddLyricCue = viewModel::addLyricCue,
+    onUpdateLyricCue = viewModel::updateLyricCue,
+    onDeleteLyricCue = viewModel::deleteLyricCue,
+    onAddTransition = viewModel::addTransition,
+    onUpdateTransition = viewModel::updateTransition,
+    onDeleteTransition = viewModel::deleteTransition,
+    onAddEffect = viewModel::addEffect,
+    onUpdateEffect = viewModel::updateEffect,
+    onDeleteEffect = viewModel::deleteEffect,
+    onReorderEffect = viewModel::reorderEffect,
+    onInsertEffectKeyframe = viewModel::insertEffectKeyframe,
+)
 
 private fun destinationIcon(destination: StudioDestination, selected: Boolean): ImageVector = when (destination) {
     StudioDestination.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home

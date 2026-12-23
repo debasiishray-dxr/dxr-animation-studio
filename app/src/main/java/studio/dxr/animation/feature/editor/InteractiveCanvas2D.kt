@@ -89,6 +89,7 @@ fun InteractiveCanvas2D(
     onEndGesture: (String) -> Unit,
     onTransformLayer: (String, SceneLayer.() -> SceneLayer) -> Unit,
     onPanAndZoom: (dx: Float, dy: Float, zoomFactor: Float) -> Unit,
+    evaluatedFacial: studio.dxr.animation.facial.EvaluatedFacialFrame? = null,
     modifier: Modifier = Modifier,
 ) {
     val docW = project.widthPx.toFloat().coerceAtLeast(1f)
@@ -374,14 +375,70 @@ fun InteractiveCanvas2D(
                             boxStrokePaint.color = tint.copy(alpha = 0.65f * effOpacity).toArgb()
                             boxStrokePaint.strokeWidth = (2.2f / effectiveScale).coerceAtLeast(1.2f)
                             native.drawRoundRect(rect, 14f, 14f, boxStrokePaint)
-                            labelPaint.color = android.graphics.Color.argb((effOpacity * 220f).roundToInt(), 245, 245, 249)
-                            labelPaint.textSize = (layer.height * 0.22f).coerceIn(16f, 28f)
-                            native.drawText(
-                                layer.name.take(12),
-                                layer.width / 2f,
-                                layer.height / 2f + labelPaint.textSize / 3f,
-                                labelPaint,
-                            )
+
+                            val part = layer.puppetPart
+                            if (evaluatedFacial != null && part in setOf(
+                                    studio.dxr.animation.animation.PuppetPartType.MOUTH,
+                                    studio.dxr.animation.animation.PuppetPartType.LEFT_EYE,
+                                    studio.dxr.animation.animation.PuppetPartType.RIGHT_EYE,
+                                    studio.dxr.animation.animation.PuppetPartType.EYEBROWS,
+                                )
+                            ) {
+                                val cx = layer.width / 2f
+                                val cy = layer.height / 2f
+                                when (part) {
+                                    studio.dxr.animation.animation.PuppetPartType.MOUTH -> {
+                                        val mw = layer.width * (0.28f + 0.56f * evaluatedFacial.mouthWidth)
+                                        val mh = (layer.height * (0.14f + 0.72f * evaluatedFacial.jawOpen)).coerceAtLeast(4f)
+                                        val smileShift = (evaluatedFacial.frown - evaluatedFacial.smile) * (layer.height * 0.22f)
+                                        val mRect = RectF(cx - mw / 2f, cy - mh / 2f + smileShift * 0.2f, cx + mw / 2f, cy + mh / 2f + smileShift * 0.2f)
+                                        boxFillPaint.color = android.graphics.Color.argb((effOpacity * 230).roundToInt(), 38, 12, 24)
+                                        native.drawRoundRect(mRect, mh * 0.45f, mh * 0.45f, boxFillPaint)
+                                        if (evaluatedFacial.teethVisible && evaluatedFacial.jawOpen > 0.14f) {
+                                            boxFillPaint.color = android.graphics.Color.argb((effOpacity * 235).roundToInt(), 245, 245, 250)
+                                            native.drawRect(mRect.left + mw * 0.18f, mRect.top + 2f, mRect.right - mw * 0.18f, mRect.top + mh * 0.28f, boxFillPaint)
+                                        }
+                                        if (evaluatedFacial.tongueVisible && evaluatedFacial.jawOpen > 0.20f) {
+                                            boxFillPaint.color = android.graphics.Color.argb((effOpacity * 225).roundToInt(), 230, 82, 112)
+                                            native.drawOval(RectF(mRect.left + mw * 0.25f, mRect.bottom - mh * 0.35f, mRect.right - mw * 0.25f, mRect.bottom - 1f), boxFillPaint)
+                                        }
+                                    }
+                                    studio.dxr.animation.animation.PuppetPartType.LEFT_EYE,
+                                    studio.dxr.animation.animation.PuppetPartType.RIGHT_EYE -> {
+                                        val blink = if (part == studio.dxr.animation.animation.PuppetPartType.LEFT_EYE) evaluatedFacial.blinkLeft else evaluatedFacial.blinkRight
+                                        val openFrac = (1f - blink).coerceIn(0.08f, 1f)
+                                        val eh = layer.height * 0.72f * openFrac
+                                        val eRect = RectF(cx - layer.width * 0.38f, cy - eh / 2f, cx + layer.width * 0.38f, cy + eh / 2f)
+                                        boxFillPaint.color = android.graphics.Color.argb((effOpacity * 235).roundToInt(), 240, 244, 252)
+                                        native.drawOval(eRect, boxFillPaint)
+                                        if (openFrac > 0.25f) {
+                                            val pr = min(layer.width, eh) * 0.34f
+                                            val px = cx + evaluatedFacial.eyeLookX * layer.width * 0.16f
+                                            val py = cy - evaluatedFacial.eyeLookY * eh * 0.18f
+                                            boxFillPaint.color = android.graphics.Color.argb((effOpacity * 245).roundToInt(), 18, 22, 34)
+                                            native.drawCircle(px, py, pr, boxFillPaint)
+                                        }
+                                    }
+                                    studio.dxr.animation.animation.PuppetPartType.EYEBROWS -> {
+                                        val raiseY = -evaluatedFacial.browRaise * layer.height * 0.35f + evaluatedFacial.browFurrow * layer.height * 0.25f
+                                        val tilt = evaluatedFacial.browFurrow * layer.height * 0.32f
+                                        boxStrokePaint.color = DxrInkPrimary.copy(alpha = effOpacity * 0.9f).toArgb()
+                                        boxStrokePaint.strokeWidth = 4f
+                                        native.drawLine(layer.width * 0.08f, cy + raiseY - tilt * 0.4f, layer.width * 0.42f, cy + raiseY + tilt, boxStrokePaint)
+                                        native.drawLine(layer.width * 0.58f, cy + raiseY + tilt, layer.width * 0.92f, cy + raiseY - tilt * 0.4f, boxStrokePaint)
+                                    }
+                                    else -> Unit
+                                }
+                            } else {
+                                labelPaint.color = android.graphics.Color.argb((effOpacity * 220f).roundToInt(), 245, 245, 249)
+                                labelPaint.textSize = (layer.height * 0.22f).coerceIn(16f, 28f)
+                                native.drawText(
+                                    layer.name.take(12),
+                                    layer.width / 2f,
+                                    layer.height / 2f + labelPaint.textSize / 3f,
+                                    labelPaint,
+                                )
+                            }
                         }
                         native.restore()
                     }

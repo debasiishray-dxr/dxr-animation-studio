@@ -2,6 +2,7 @@ package studio.dxr.animation
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -27,7 +28,9 @@ class DxrPhase2UiTest {
 
         composeRule.onNodeWithTag("new_project_name_input").performTextInput("Smoke Puppet")
         composeRule.onNodeWithTag("new_project_confirm_button").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("editor_canvas_2d").fetchSemanticsNodes().isNotEmpty()
+        }
 
         // Editor canvas and inspector tabs render cleanly
         composeRule.onNodeWithTag("editor_canvas_2d").assertIsDisplayed()

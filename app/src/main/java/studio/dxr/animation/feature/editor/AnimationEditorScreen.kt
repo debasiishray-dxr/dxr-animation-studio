@@ -78,6 +78,10 @@ import studio.dxr.animation.animation.InterpolationMode
 import studio.dxr.animation.animation.MouthState
 import studio.dxr.animation.animation.SceneLayer
 import studio.dxr.animation.character.CharacterRigPart
+import studio.dxr.animation.audio.AudioStudioActions
+import studio.dxr.animation.audio.AudioStudioPanel
+import studio.dxr.animation.video.ProductionStudioActions
+import studio.dxr.animation.video.ProductionStudioPanel
 import studio.dxr.animation.core.AssetReference
 import studio.dxr.animation.core.DxrProject
 import studio.dxr.animation.core.EditorInspectorTab
@@ -224,6 +228,8 @@ fun AnimationEditorScreen(
     onDuplicateCameraKeyframe: () -> Unit = {},
     onClearCameraKeyframes: () -> Unit = {},
     actions3D: Editor3DActions = Editor3DActions(),
+    audioActions: AudioStudioActions = AudioStudioActions(),
+    productionActions: ProductionStudioActions = ProductionStudioActions(),
     modifier: Modifier = Modifier,
 ) {
     val project = state.activeProject
@@ -262,6 +268,7 @@ fun AnimationEditorScreen(
                 onZoomIn = onZoomIn,
                 onZoomOut = onZoomOut,
                 onResetFit = onResetFit,
+                onExportMp4 = productionActions.onOpenExportManager,
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -332,6 +339,7 @@ fun AnimationEditorScreen(
                             onEndGesture = onEndTransform,
                             onTransformLayer = onTransformLayer,
                             onPanAndZoom = onPanAndZoom,
+                            evaluatedFacial = state.evaluatedFacial,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -401,6 +409,8 @@ fun AnimationEditorScreen(
                             onDuplicateCameraKeyframe = onDuplicateCameraKeyframe,
                             onClearCameraKeyframes = onClearCameraKeyframes,
                             actions3D = actions3D,
+                            audioActions = audioActions,
+                            productionActions = productionActions,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(260.dp),
@@ -472,6 +482,8 @@ fun AnimationEditorScreen(
                         onDuplicateCameraKeyframe = onDuplicateCameraKeyframe,
                         onClearCameraKeyframes = onClearCameraKeyframes,
                         actions3D = actions3D,
+                        audioActions = audioActions,
+                        productionActions = productionActions,
                         modifier = Modifier
                             .width(if (isExtraWide) 356.dp else 316.dp)
                             .fillMaxHeight()
@@ -547,6 +559,8 @@ private fun EditorInspectorPane(
     onDuplicateCameraKeyframe: () -> Unit,
     onClearCameraKeyframes: () -> Unit,
     actions3D: Editor3DActions = Editor3DActions(),
+    audioActions: AudioStudioActions = AudioStudioActions(),
+    productionActions: ProductionStudioActions = ProductionStudioActions(),
     modifier: Modifier = Modifier,
 ) {
     val is25D = workspaceMode == WorkspaceMode.MODE_2_5D
@@ -558,6 +572,8 @@ private fun EditorInspectorPane(
             EditorInspectorTab.FACE_3D,
             EditorInspectorTab.LOOKS_3D,
             EditorInspectorTab.CLIPS_3D,
+            EditorInspectorTab.AUDIO_STUDIO,
+            EditorInspectorTab.PRODUCTION,
             EditorInspectorTab.TIMELINE,
         )
         is25D -> listOf(
@@ -565,11 +581,15 @@ private fun EditorInspectorPane(
             EditorInspectorTab.CAMERA,
             EditorInspectorTab.LAYERS,
             EditorInspectorTab.CONTROLS,
+            EditorInspectorTab.AUDIO_STUDIO,
+            EditorInspectorTab.PRODUCTION,
             EditorInspectorTab.TIMELINE,
         )
         else -> listOf(
             EditorInspectorTab.LAYERS,
             EditorInspectorTab.CONTROLS,
+            EditorInspectorTab.AUDIO_STUDIO,
+            EditorInspectorTab.PRODUCTION,
             EditorInspectorTab.TIMELINE,
         )
     }
@@ -610,6 +630,25 @@ private fun EditorInspectorPane(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         when (state.inspectorTab) {
+            EditorInspectorTab.AUDIO_STUDIO -> AudioStudioPanel(
+                audioScene = state.scene.audioScene,
+                facialTimeline = state.scene.facialTimeline,
+                evaluatedFacial = state.evaluatedFacial,
+                capabilities = state.facialCapabilities,
+                waveformsByAssetId = state.waveformsByAssetId,
+                timeline = state.timeline,
+                loopPlayback = state.scene.loopPlayback,
+                isDecodingAudio = state.isDecodingAudio,
+                actions = audioActions,
+                modifier = Modifier.weight(1f),
+            )
+            EditorInspectorTab.PRODUCTION -> ProductionStudioPanel(
+                composition = state.scene.composition,
+                exportSettings = state.scene.exportSettings,
+                timeline = state.timeline,
+                actions = productionActions,
+                modifier = Modifier.weight(1f),
+            )
             EditorInspectorTab.SCENE_3D -> Scene3DHierarchyPanel(
                 scene3D = state.scene.scene3D,
                 onImportModel = actions3D.onImportModel,
@@ -852,6 +891,7 @@ private fun EditorTopBar(
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     onResetFit: () -> Unit,
+    onExportMp4: () -> Unit = {},
 ) {
     Row(
         modifier = Modifier
@@ -945,6 +985,21 @@ private fun EditorTopBar(
         Text("${(viewportZoom * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         IconButton(onClick = onZoomIn) { Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in") }
         IconButton(onClick = onResetFit) { Icon(Icons.Rounded.FitScreen, contentDescription = "Fit to screen") }
+        Surface(
+            onClick = onExportMp4,
+            shape = RoundedCornerShape(9.dp),
+            color = DxrRed.copy(alpha = 0.22f),
+            border = BorderStroke(1.dp, DxrRed),
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("editor_topbar_export_btn"),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                Icon(Icons.Rounded.MovieCreation, contentDescription = "Export MP4", tint = DxrRed, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Export", style = MaterialTheme.typography.labelMedium, color = DxrInkPrimary, maxLines = 1)
+            }
+        }
     }
 }
 

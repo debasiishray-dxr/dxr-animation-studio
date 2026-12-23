@@ -25,12 +25,19 @@ data class ProjectEntity(
     val thumbnailPath: String?,
     val assetIdsJson: String,
     val sceneJson: String = "",
-    val schemaVersion: Int = 4,
+    val schemaVersion: Int = 6,
     val depthPlaneCount: Int = 3,
     val cameraKeyframeCount: Int = 0,
     val model3DCount: Int = 0,
     val animationClipCount: Int = 0,
     val hasSkeleton: Boolean = false,
+    val audioClipCount: Int = 0,
+    val beatMarkerCount: Int = 0,
+    val hasLipSync: Boolean = false,
+    val compositionClipCount: Int = 0,
+    val lyricCueCount: Int = 0,
+    val effectCount: Int = 0,
+    val lastExportStatus: String = "IDLE",
 )
 
 @Entity(tableName = "assets")

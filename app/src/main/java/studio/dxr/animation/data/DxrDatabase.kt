@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ProjectEntity::class, AssetEntity::class],
-    version = 4,
+    version = 6,
     exportSchema = false,
 )
 abstract class DxrDatabase : RoomDatabase() {
@@ -49,6 +49,25 @@ abstract class DxrDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE projects ADD COLUMN audioClipCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE projects ADD COLUMN beatMarkerCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE projects ADD COLUMN hasLipSync INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE projects SET schemaVersion = 5")
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE projects ADD COLUMN compositionClipCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE projects ADD COLUMN lyricCueCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE projects ADD COLUMN effectCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE projects ADD COLUMN lastExportStatus TEXT NOT NULL DEFAULT 'IDLE'")
+                db.execSQL("UPDATE projects SET schemaVersion = 6")
+            }
+        }
+
         fun getInstance(context: Context): DxrDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -56,7 +75,7 @@ abstract class DxrDatabase : RoomDatabase() {
                     DxrDatabase::class.java,
                     "dxr_animation.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

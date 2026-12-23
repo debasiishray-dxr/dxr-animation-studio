@@ -21,7 +21,7 @@ class ProjectRepository(private val dao: ProjectDao) {
     suspend fun save(project: DxrProject): DxrProject {
         val scene = project.scene ?: SceneData()
         val stamped = project.copy(
-            projectVersion = maxOf(project.projectVersion, 4),
+            projectVersion = maxOf(project.projectVersion, 6),
             modifiedAtEpochMs = System.currentTimeMillis(),
             scene = scene,
         )
@@ -40,7 +40,7 @@ class ProjectRepository(private val dao: ProjectDao) {
 
     suspend fun updateScene(project: DxrProject, scene: SceneData, assetIds: List<String> = project.assetIds): DxrProject {
         val updated = project.copy(
-            projectVersion = maxOf(project.projectVersion, 4),
+            projectVersion = maxOf(project.projectVersion, 6),
             modifiedAtEpochMs = System.currentTimeMillis(),
             assetIds = assetIds.distinct(),
             scene = scene,
@@ -85,12 +85,21 @@ class ProjectRepository(private val dao: ProjectDao) {
         thumbnailPath = thumbnailPath,
         assetIdsJson = ProjectSerializer.assetIdsToJson(assetIds),
         sceneJson = ProjectSerializer.sceneToJson(scene ?: SceneData()),
-        schemaVersion = 4,
+        schemaVersion = 6,
         depthPlaneCount = (scene?.depthPlanes?.size ?: 3),
         cameraKeyframeCount = (scene?.cameraKeyframes?.size ?: 0),
         model3DCount = (scene?.scene3D?.objects?.size ?: 0),
         animationClipCount = (scene?.scene3D?.clips?.size ?: 0),
         hasSkeleton = (scene?.scene3D?.objects?.any { it.hasSkinning || it.nodes.any { n -> n.mappedBone != null } } == true),
+        audioClipCount = (scene?.audioScene?.clips?.size ?: 0),
+        beatMarkerCount = (scene?.audioScene?.beatMarkers?.size ?: 0),
+        hasLipSync = (scene?.facialTimeline?.let { ft ->
+            ft.visemeKeyframes.isNotEmpty() || ft.phonemeSegments.isNotEmpty() || ft.lipSyncMode == studio.dxr.animation.audio.LipSyncMode.AMPLITUDE
+        } == true),
+        compositionClipCount = (scene?.composition?.tracks?.sumOf { it.clips.size } ?: 0),
+        lyricCueCount = (scene?.composition?.lyrics?.size ?: 0),
+        effectCount = (scene?.composition?.globalEffects?.size ?: 0),
+        lastExportStatus = "IDLE",
     )
 }
 

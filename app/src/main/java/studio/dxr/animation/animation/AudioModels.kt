@@ -1,16 +1,37 @@
 package studio.dxr.animation.animation
 
 /**
- * Audio & Music Video architecture foundation.
- * No audio decoding, beat detection, lip-sync, or video rendering is executed in Phase 1.
+ * Audio & Music Video models and contracts.
+ * Phase 5 implements real playback, decoding, waveform generation, onset/beat detection, and lip-sync
+ * in package studio.dxr.animation.audio and studio.dxr.animation.facial.
  */
 enum class SupportedAudioFormat(
     val extension: String,
     val mimeType: String,
+    val displayName: String,
 ) {
-    WAV("wav", "audio/wav"),
-    FLAC("flac", "audio/flac"),
-    MP3("mp3", "audio/mpeg"),
+    WAV("wav", "audio/wav", "WAV"),
+    MP3("mp3", "audio/mpeg", "MP3"),
+    FLAC("flac", "audio/flac", "FLAC"),
+    AAC("aac", "audio/aac", "AAC"),
+    M4A("m4a", "audio/mp4", "M4A"),
+    OGG("ogg", "audio/ogg", "OGG");
+
+    companion object {
+        fun fromMimeOrName(mimeType: String?, fileName: String): SupportedAudioFormat {
+            val lower = fileName.lowercase()
+            val mime = mimeType?.lowercase().orEmpty()
+            return when {
+                lower.endsWith(".wav") || mime.contains("wav") -> WAV
+                lower.endsWith(".flac") || mime.contains("flac") -> FLAC
+                lower.endsWith(".mp3") || mime == "audio/mpeg" || mime.contains("mp3") -> MP3
+                lower.endsWith(".m4a") || mime == "audio/mp4" || mime.contains("m4a") -> M4A
+                lower.endsWith(".aac") || mime.contains("aac") -> AAC
+                lower.endsWith(".ogg") || lower.endsWith(".opus") || mime.contains("ogg") || mime.contains("opus") -> OGG
+                else -> MP3
+            }
+        }
+    }
 }
 
 data class BeatMarker(

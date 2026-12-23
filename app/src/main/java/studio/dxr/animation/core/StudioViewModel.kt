@@ -93,6 +93,8 @@ enum class EditorInspectorTab(val label: String) {
     FACE_3D("Face"),
     LOOKS_3D("Looks"),
     CLIPS_3D("Clips"),
+    AUDIO_STUDIO("Audio"),
+    PRODUCTION("Video"),
     TIMELINE("Timeline"),
 }
 
@@ -139,6 +141,12 @@ data class StudioUiState(
     val selectedStyleFilter: CharacterStyle? = null,
     val customCharacter: CustomCharacterSpec = CustomCharacterSpec(),
     val selectedAssetFilter: AssetType? = null,
+    // Phase 5 Audio & Unified Facial runtime state (waveforms cached outside Room JSON)
+    val waveformsByAssetId: Map<String, studio.dxr.animation.audio.WaveformData> = emptyMap(),
+    val isDecodingAudio: Boolean = false,
+    // Phase 6 Export Manager overlay state
+    val showExportManager: Boolean = false,
+    val exportResult: studio.dxr.animation.video.DxrExportResult = studio.dxr.animation.video.DxrExportResult(),
 ) {
     val selectedLayer: SceneLayer?
         get() = scene.layers.firstOrNull { it.id == selectedLayerId }
@@ -146,12 +154,60 @@ data class StudioUiState(
     val selectedPlane: DxrDepthPlane?
         get() = scene.depthPlanes.firstOrNull { it.id == selectedPlaneId } ?: scene.depthPlanes.firstOrNull()
 
+    val facialCapabilities: studio.dxr.animation.facial.FacialCapabilities
+        get() = when (activeProject?.workspaceMode) {
+            WorkspaceMode.MODE_3D -> studio.dxr.animation.facial.FacialCapabilities.detectFor3D(scene.scene3D.selectedObject)
+            WorkspaceMode.MODE_2_5D -> studio.dxr.animation.facial.FacialCapabilities.detectFor2DOr25D(scene.layers, is25D = true)
+            else -> studio.dxr.animation.facial.FacialCapabilities.detectFor2DOr25D(scene.layers, is25D = false)
+        }
+
+    val evaluatedFacial: studio.dxr.animation.facial.EvaluatedFacialFrame
+        get() = studio.dxr.animation.facial.DxrFacialEvaluator.evaluateAtFrame(
+            facial = scene.facialTimeline,
+            audioScene = scene.audioScene,
+            waveformsByAssetId = waveformsByAssetId,
+            frame = timeline.currentFrame,
+            fps = timeline.fps,
+            useImportedMorphs = scene.scene3D.selectedObject?.morphTargetNames?.isNotEmpty() == true,
+        )
+
     val evaluatedLayers: List<SceneLayer>
-        get() = InterpolationMath.evaluateSceneAtFrame(scene, timeline.currentFrame)
+        get() {
+            val base = InterpolationMath.evaluateSceneAtFrame(scene, timeline.currentFrame)
+            val ft = scene.facialTimeline
+            val shouldDriveMouth = ft.visemeKeyframes.isNotEmpty() ||
+                ft.phonemeSegments.isNotEmpty() ||
+                ft.lipSyncMode == studio.dxr.animation.audio.LipSyncMode.AMPLITUDE ||
+                scene.audioScene.singingModeEnabled
+            val ef = evaluatedFacial
+            val shouldDriveExpr = ft.expressionKeyframes.isNotEmpty() ||
+                ft.activeExpression != studio.dxr.animation.facial.UnifiedExpression.NEUTRAL ||
+                (ft.autoBlink.enabled && ef.blinkLeft > 0.72f)
+            val shouldDriveMotion = ef.headRollDeg != 0f || ef.bodyBounceY != 0f
+            if (!shouldDriveMouth && !shouldDriveExpr && !shouldDriveMotion) return base
+            val targetMouth = ef.toMouthState2D(ft.mapping)
+            val targetExpr = ef.toExpressionState2D()
+            return base.map { layer ->
+                var next = layer
+                if (shouldDriveMouth && layer.mouthState != null) {
+                    next = next.copy(isVisible = layer.mouthState == targetMouth)
+                }
+                if (shouldDriveExpr && layer.expressionState != null) {
+                    next = next.copy(isVisible = layer.expressionState == targetExpr)
+                }
+                if (layer.puppetPart == PuppetPartType.HEAD && ef.headRollDeg != 0f) {
+                    next = next.copy(rotationDeg = next.rotationDeg + ef.headRollDeg * 0.45f)
+                }
+                if (layer.puppetPart == PuppetPartType.TORSO && ef.bodyBounceY != 0f) {
+                    next = next.copy(posY = next.posY + ef.bodyBounceY * 0.35f)
+                }
+                next
+            }
+        }
 
     val evaluatedScene25D: EvaluatedScene25D
         get() = DxrSceneEvaluator.evaluateScene(
-            scene = scene,
+            scene = scene.copy(layers = evaluatedLayers),
             frame = timeline.currentFrame,
             docWidth = (activeProject?.widthPx ?: 1920).toFloat(),
             docHeight = (activeProject?.heightPx ?: 1080).toFloat(),
@@ -161,13 +217,32 @@ data class StudioUiState(
         get() {
             val s3 = scene.scene3D
             val obj = s3.selectedObject
-            return Dxr3DAnimationEvaluator.evaluateClipAtFrame(
+            val baseEval = Dxr3DAnimationEvaluator.evaluateClipAtFrame(
                 clip = s3.activeClip,
                 basePose = obj?.skeletonPose ?: studio.dxr.animation.d3.SkeletonPose(),
                 baseFacial = obj?.facialState ?: FacialAnimationState3D(),
                 baseCamera = s3.camera,
                 frame = timeline.currentFrame,
             )
+            val ft = scene.facialTimeline
+            val hasUnifiedFacial = ft.visemeKeyframes.isNotEmpty() ||
+                ft.expressionKeyframes.isNotEmpty() ||
+                ft.eyeKeyframes.isNotEmpty() ||
+                ft.phonemeSegments.isNotEmpty() ||
+                ft.lipSyncMode == studio.dxr.animation.audio.LipSyncMode.AMPLITUDE ||
+                scene.audioScene.singingModeEnabled ||
+                scene.audioScene.beatMarkers.isNotEmpty()
+            if (!hasUnifiedFacial) return baseEval
+            val ef = evaluatedFacial
+            val nextFacial = ef.toFacialState3D(baseEval.facialState, obj?.morphTargetNames?.isNotEmpty() == true)
+            val headBase = baseEval.pose.transformFor(HumanoidBone.HEAD)
+            val nextHead = headBase.copy(
+                rotXDeg = (headBase.rotXDeg + ef.headPitchDeg).coerceIn(-60f, 60f),
+                rotYDeg = (headBase.rotYDeg + ef.headYawDeg).coerceIn(-75f, 75f),
+                rotZDeg = (headBase.rotZDeg + ef.headRollDeg).coerceIn(-45f, 45f),
+            )
+            val nextPose = baseEval.pose.withBoneTransform(HumanoidBone.HEAD, nextHead)
+            return baseEval.copy(pose = nextPose, facialState = nextFacial)
         }
 
     val effectivePlaybackEndFrame: Int
@@ -202,6 +277,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingBeforeGesture: SceneData? = null
     private var playbackJob: Job? = null
     private var autoSaveJob: Job? = null
+    private val audioEngine = studio.dxr.animation.audio.DxrAudioEngine(
+        context = application,
+        onAudioFocusLost = { pause() },
+    )
+    private val audioClock = studio.dxr.animation.audio.AudioClockController()
+    private val exportController = studio.dxr.animation.video.DxrExportController(application)
+    private var exportJob: Job? = null
+
+    init {
+        studio.dxr.animation.video.ExportJobStore.cleanupStaleTempFiles(application)
+        viewModelScope.launch {
+            exportController.state.collect { res ->
+                _uiState.update { it.copy(exportResult = res) }
+            }
+        }
+    }
 
     fun navigateTo(destination: StudioDestination) {
         _uiState.update { it.copy(destination = destination) }
@@ -232,13 +323,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         val project = DxrProject(
             name = name.trim(),
-            projectVersion = 4,
+            projectVersion = 6,
             workspaceMode = workspaceMode,
             widthPx = resolution.width,
             heightPx = resolution.height,
             frameRate = frameRate,
             durationMs = durationSeconds.coerceIn(1, 3600) * 1000L,
-            scene = SceneData(schemaVersion = 4),
+            scene = SceneData(schemaVersion = 6),
         )
         when (val validation = ProjectValidator.validateProject(project)) {
             is ValidationResult.Invalid -> {
@@ -303,6 +394,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         preloadProjectBitmaps(project.id, loadedScene)
+        preloadProjectWaveforms(loadedScene)
+        audioEngine.syncScene(loadedScene.audioScene)
+    }
+
+    private fun preloadProjectWaveforms(scene: SceneData) {
+        if (scene.audioScene.clips.isEmpty()) {
+            _uiState.update { it.copy(waveformsByAssetId = emptyMap()) }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = mutableMapOf<String, studio.dxr.animation.audio.WaveformData>()
+            for (clip in scene.audioScene.clips) {
+                studio.dxr.animation.audio.AndroidAudioDecoder.loadOrDecodeWaveform(clip).getOrNull()?.let { wf ->
+                    loaded[clip.assetId] = wf
+                }
+            }
+            if (loaded.isNotEmpty()) {
+                _uiState.update { it.copy(waveformsByAssetId = it.waveformsByAssetId + loaded) }
+            }
+        }
     }
 
     private fun preloadProjectBitmaps(projectId: String, scene: SceneData) {
@@ -425,7 +536,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     EditorInspectorTab.CLIPS_3D,
                 )
                 val adjustedTab = when {
-                    mode == WorkspaceMode.MODE_3D && !is3DTab && state.inspectorTab != EditorInspectorTab.TIMELINE -> EditorInspectorTab.SCENE_3D
+                    state.inspectorTab == EditorInspectorTab.AUDIO_STUDIO || state.inspectorTab == EditorInspectorTab.TIMELINE -> state.inspectorTab
+                    mode == WorkspaceMode.MODE_3D && !is3DTab -> EditorInspectorTab.SCENE_3D
                     mode == WorkspaceMode.MODE_2_5D && (is3DTab || state.inspectorTab == EditorInspectorTab.CONTROLS) -> EditorInspectorTab.PLANES
                     mode == WorkspaceMode.MODE_2D && (is3DTab || state.inspectorTab == EditorInspectorTab.PLANES || state.inspectorTab == EditorInspectorTab.CAMERA) -> EditorInspectorTab.LAYERS
                     else -> state.inspectorTab
@@ -1210,45 +1322,46 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun play() {
         if (_uiState.value.timeline.playbackState == PlaybackState.PLAYING) return
+        val initialState = _uiState.value
+        val fps = initialState.timeline.fps.coerceAtLeast(1)
+        val startRange = initialState.scene.playbackStartFrame.coerceIn(0, (initialState.timeline.totalFrames - 1).coerceAtLeast(0))
+        val endRange = initialState.effectivePlaybackEndFrame
+        val originFrame = initialState.timeline.currentFrame.coerceIn(startRange, endRange)
+        val startMs = TimelineMath.frameToMs(startRange, fps)
+        val endMs = TimelineMath.frameToMs(endRange, fps).coerceAtLeast(startMs + 16L)
+        val originMs = TimelineMath.frameToMs(originFrame, fps)
+
+        audioClock.start(originMs, startMs, endMs, initialState.scene.loopPlayback)
+        audioEngine.play(initialState.scene.audioScene, originMs)
         _uiState.update { it.copy(timeline = it.timeline.copy(playbackState = PlaybackState.PLAYING)) }
         playbackJob?.cancel()
         playbackJob = viewModelScope.launch(Dispatchers.Default) {
-            val initialState = _uiState.value
-            val fps = initialState.timeline.fps.coerceAtLeast(1)
-            val startRange = initialState.scene.playbackStartFrame.coerceIn(0, (initialState.timeline.totalFrames - 1).coerceAtLeast(0))
-            val endRange = initialState.effectivePlaybackEndFrame
-            val originFrame = initialState.timeline.currentFrame.coerceIn(startRange, endRange)
-            val startNano = System.nanoTime()
-
             while (isActive) {
                 val st = _uiState.value
                 if (st.timeline.playbackState != PlaybackState.PLAYING) break
-                val elapsedSec = (System.nanoTime() - startNano) / 1_000_000_000.0
-                val span = (endRange - startRange + 1).coerceAtLeast(1)
-                val advanced = (elapsedSec * fps).toInt()
-                val rawFrame = originFrame - startRange + advanced
+                val liveFps = st.timeline.fps.coerceAtLeast(1)
+                val authAudioMs = audioEngine.readAuthoritativeTimelineMs(st.scene.audioScene)
+                val (curMs, reachedEnd) = audioClock.sampleTimelineMs(authAudioMs)
+                audioEngine.updatePlaybackForTimeline(st.scene.audioScene, curMs)
 
-                val nextFrame = if (st.scene.loopPlayback) {
-                    startRange + (rawFrame % span)
-                } else {
-                    if (startRange + rawFrame >= endRange) {
-                        _uiState.update {
-                            it.copy(
-                                timeline = it.timeline.copy(
-                                    currentFrame = endRange,
-                                    playbackState = PlaybackState.PAUSED,
-                                ),
-                            )
-                        }
-                        break
+                val nextFrame = audioClock.timelineMsToFrame(curMs, liveFps, startRange, endRange)
+                if (reachedEnd) {
+                    audioEngine.pauseAll()
+                    _uiState.update {
+                        it.copy(
+                            timeline = it.timeline.copy(
+                                currentFrame = endRange,
+                                playbackState = PlaybackState.PAUSED,
+                            ),
+                        )
                     }
-                    startRange + rawFrame
+                    break
                 }
 
                 if (nextFrame != st.timeline.currentFrame) {
                     _uiState.update { it.copy(timeline = it.timeline.copy(currentFrame = nextFrame)) }
                 }
-                delay(8L) // High-resolution monotonic poll without blocking UI thread
+                delay(8L)
             }
         }
     }
@@ -1256,13 +1369,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun pause() {
         playbackJob?.cancel()
         playbackJob = null
+        val st = _uiState.value
+        val curMs = TimelineMath.frameToMs(st.timeline.currentFrame, st.timeline.fps)
+        audioClock.pause(curMs)
+        audioEngine.pauseAll()
         _uiState.update { it.copy(timeline = it.timeline.copy(playbackState = PlaybackState.PAUSED)) }
     }
 
     fun stopPlayback() {
         playbackJob?.cancel()
         playbackJob = null
-        val startFrame = _uiState.value.scene.playbackStartFrame
+        val st = _uiState.value
+        val startFrame = st.scene.playbackStartFrame
+        val resetMs = TimelineMath.frameToMs(startFrame, st.timeline.fps)
+        audioClock.stop(resetMs)
+        audioEngine.stopAll(st.scene.audioScene, resetMs)
         _uiState.update {
             it.copy(
                 timeline = it.timeline.copy(
@@ -1274,8 +1395,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun seekToFrame(frame: Int) {
+        val st = _uiState.value
+        val clamped = TimelineMath.clampFrame(frame, st.timeline.totalFrames)
+        val ms = TimelineMath.frameToMs(clamped, st.timeline.fps)
+        audioClock.seek(ms)
+        audioEngine.seek(st.scene.audioScene, ms)
         _uiState.update { state ->
-            val clamped = TimelineMath.clampFrame(frame, state.timeline.totalFrames)
             state.copy(timeline = state.timeline.copy(currentFrame = clamped))
         }
     }
@@ -1719,9 +1844,719 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return scene3D.copy(clips = nextClips, activeClipId = updated.id)
     }
 
+    // -------------------------------------------------------------------------
+    // Phase 5: Audio Engine, Waveform, Lip-Sync, Expression, Eye & Beat Sync
+    // -------------------------------------------------------------------------
+    fun importAudioFromSaf(uri: Uri, role: studio.dxr.animation.audio.AudioTrackRole) {
+        val project = _uiState.value.activeProject
+        val trackId = when (role) {
+            studio.dxr.animation.audio.AudioTrackRole.VOCAL -> studio.dxr.animation.audio.DxrAudioScene.VOCAL_TRACK_ID
+            studio.dxr.animation.audio.AudioTrackRole.SFX, studio.dxr.animation.audio.AudioTrackRole.VOICEOVER -> studio.dxr.animation.audio.DxrAudioScene.SFX_TRACK_ID
+            else -> studio.dxr.animation.audio.DxrAudioScene.MUSIC_TRACK_ID
+        }
+        _uiState.update { it.copy(isDecodingAudio = true) }
+        viewModelScope.launch {
+            val res = studio.dxr.animation.audio.AndroidAudioDecoder.importFromSaf(
+                context = getApplication(),
+                uri = uri,
+                projectId = project?.id,
+                role = role,
+                trackId = trackId,
+                sensitivity = _uiState.value.scene.audioScene.analysisSensitivity,
+            )
+            _uiState.update { it.copy(isDecodingAudio = false) }
+            res.onSuccess { imported ->
+                assetRepository.save(imported.asset)
+                _uiState.update { st ->
+                    st.copy(waveformsByAssetId = st.waveformsByAssetId + (imported.clip.assetId to imported.waveform))
+                }
+                commitSceneChange("Import audio: ${imported.clip.displayName}") {
+                    val nextBeats = (audioScene.beatMarkers + imported.analysis.detectedBeats).sortedBy { it.timeMs }
+                    copy(
+                        audioScene = audioScene.copy(
+                            clips = audioScene.clips + imported.clip,
+                            selectedClipId = imported.clip.id,
+                            analysisByAssetId = audioScene.analysisByAssetId + (imported.clip.assetId to imported.analysis),
+                            beatMarkers = nextBeats,
+                        ),
+                    )
+                }
+                audioEngine.syncScene(_uiState.value.scene.audioScene)
+                val msg = imported.warning ?: "Imported ${imported.clip.format.displayName} (${imported.analysis.detectedBeats.size} onsets detected)"
+                _events.emit(StudioEvent.Toast(msg))
+            }.onFailure { err ->
+                _events.emit(StudioEvent.Toast("Audio import failed: ${err.message}", isError = true))
+            }
+        }
+    }
+
+    fun importPhonemeCsvFromSaf(uri: Uri) {
+        viewModelScope.launch {
+            val result = FileStorageManager.readUtf8Text(getApplication(), uri)
+                .mapCatching { txt -> studio.dxr.animation.facial.PhonemeToVisemeMapper.parseCsvSegments(txt).getOrThrow() }
+            result.onSuccess { segments ->
+                commitSceneChange("Import phoneme timings") {
+                    copy(facialTimeline = facialTimeline.copy(lipSyncMode = studio.dxr.animation.audio.LipSyncMode.PHONEME, phonemeSegments = segments))
+                }
+                _events.emit(StudioEvent.Toast("Imported ${segments.size} phoneme segments"))
+            }.onFailure { err ->
+                _events.emit(StudioEvent.Toast(err.message ?: "Invalid phoneme CSV file", isError = true))
+            }
+        }
+    }
+
+    fun selectAudioClip(clipId: String) {
+        _uiState.update { st ->
+            st.copy(scene = st.scene.copy(audioScene = st.scene.audioScene.copy(selectedClipId = clipId)))
+        }
+    }
+
+    fun deleteAudioClip(clipId: String) {
+        commitSceneChange("Delete audio clip") {
+            val remaining = audioScene.clips.filterNot { it.id == clipId }
+            copy(
+                audioScene = audioScene.copy(
+                    clips = remaining,
+                    selectedClipId = if (audioScene.selectedClipId == clipId) remaining.firstOrNull()?.id else audioScene.selectedClipId,
+                ),
+            )
+        }
+        audioEngine.syncScene(_uiState.value.scene.audioScene)
+    }
+
+    fun updateAudioClip(clipId: String, transform: studio.dxr.animation.audio.AudioClip.() -> studio.dxr.animation.audio.AudioClip) {
+        commitSceneChange("Update audio clip") {
+            copy(audioScene = audioScene.copy(clips = audioScene.clips.map { if (it.id == clipId) it.transform() else it }))
+        }
+        audioEngine.applyVolumes(_uiState.value.scene.audioScene)
+    }
+
+    fun updateAudioTrack(trackId: String, transform: studio.dxr.animation.audio.AudioTrackConfig.() -> studio.dxr.animation.audio.AudioTrackConfig) {
+        commitSceneChange("Update audio track") {
+            copy(audioScene = audioScene.copy(tracks = audioScene.tracks.map { if (it.id == trackId) it.transform() else it }))
+        }
+        audioEngine.applyVolumes(_uiState.value.scene.audioScene)
+    }
+
+    fun setMasterVolume(volume: Float) {
+        commitSceneChange("Set master volume") { copy(audioScene = audioScene.copy(masterVolume = volume.coerceIn(0f, 1.5f))) }
+        audioEngine.applyVolumes(_uiState.value.scene.audioScene)
+    }
+
+    fun toggleMasterMute() {
+        commitSceneChange("Toggle master mute") { copy(audioScene = audioScene.copy(masterMuted = !audioScene.masterMuted)) }
+        audioEngine.applyVolumes(_uiState.value.scene.audioScene)
+    }
+
+    fun toggleAudioSync() {
+        commitSceneChange("Toggle audio sync") { copy(audioScene = audioScene.copy(syncEnabled = !audioScene.syncEnabled)) }
+    }
+
+    fun setWaveformZoom(zoom: Float) {
+        _uiState.update { st ->
+            st.copy(scene = st.scene.copy(audioScene = st.scene.audioScene.copy(timelineWaveformZoom = zoom.coerceIn(0.4f, 4.0f))))
+        }
+    }
+
+    fun setProjectFrameRate(fps: Int) {
+        if (fps !in ProjectValidator.supportedFrameRates) return
+        val project = _uiState.value.activeProject ?: return
+        val totalFrames = TimelineMath.durationToTotalFrames(project.durationMs, fps)
+        val curFrame = _uiState.value.timeline.currentFrame.coerceIn(0, (totalFrames - 1).coerceAtLeast(0))
+        val updated = project.copy(frameRate = fps)
+        viewModelScope.launch { projectRepository.save(updated) }
+        _uiState.update { st ->
+            st.copy(
+                activeProject = updated,
+                timeline = st.timeline.copy(fps = fps, totalFrames = totalFrames, currentFrame = curFrame),
+            )
+        }
+    }
+
+    fun toggleSingingMode(enabled: Boolean) {
+        commitSceneChange("Toggle singing mode") { copy(audioScene = audioScene.copy(singingModeEnabled = enabled)) }
+    }
+
+    fun setSingingIntensity(value: Float) {
+        commitSceneChange("Set singing intensity") { copy(audioScene = audioScene.copy(singingIntensity = value.coerceIn(0f, 1f))) }
+    }
+
+    fun setBeatDanceStrength(value: Float) {
+        commitSceneChange("Set beat motion strength") { copy(audioScene = audioScene.copy(beatDanceStrength = value.coerceIn(0f, 1f))) }
+    }
+
+    fun selectLipSyncMode(mode: studio.dxr.animation.audio.LipSyncMode) {
+        commitSceneChange("Lip-sync mode: ${mode.label}") { copy(facialTimeline = facialTimeline.copy(lipSyncMode = mode)) }
+    }
+
+    fun selectViseme(viseme: studio.dxr.animation.facial.DxrViseme) {
+        _uiState.update { st ->
+            st.copy(scene = st.scene.copy(facialTimeline = st.scene.facialTimeline.copy(activeViseme = viseme)))
+        }
+    }
+
+    fun insertVisemeKeyframe(viseme: studio.dxr.animation.facial.DxrViseme) {
+        val rawFrame = _uiState.value.timeline.currentFrame
+        val frame = if (_uiState.value.scene.audioScene.snapToBeats) {
+            studio.dxr.animation.audio.AudioWaveformAnalyzer.snapFrameToNearestBeat(rawFrame, _uiState.value.timeline.fps, _uiState.value.scene.audioScene.beatMarkers)
+        } else rawFrame
+        commitSceneChange("Set viseme key") {
+            val cleaned = facialTimeline.visemeKeyframes.filterNot { it.frame == frame }
+            val next = cleaned + studio.dxr.animation.facial.VisemeKeyframe(
+                frame = frame,
+                viseme = viseme,
+                transitionFrames = facialTimeline.defaultTransitionFrames,
+                interpolation = _uiState.value.activeInterpolation,
+            )
+            copy(facialTimeline = facialTimeline.copy(activeViseme = viseme, visemeKeyframes = next.sortedBy { it.frame }))
+        }
+    }
+
+    fun deleteVisemeKeyframe(id: String) {
+        commitSceneChange("Delete viseme key") {
+            copy(facialTimeline = facialTimeline.copy(visemeKeyframes = facialTimeline.visemeKeyframes.filterNot { it.id == id }))
+        }
+    }
+
+    fun updateAmplitudeConfig(transform: studio.dxr.animation.audio.AmplitudeLipSyncConfig.() -> studio.dxr.animation.audio.AmplitudeLipSyncConfig) {
+        commitSceneChange("Update amplitude lip-sync") {
+            copy(facialTimeline = facialTimeline.copy(amplitudeConfig = facialTimeline.amplitudeConfig.transform()))
+        }
+    }
+
+    fun setFacialTransitionFrames(frames: Int) {
+        commitSceneChange("Set facial transition") {
+            copy(facialTimeline = facialTimeline.copy(defaultTransitionFrames = frames.coerceIn(1, 12)))
+        }
+    }
+
+    fun setFacialSmoothing(value: Float) {
+        commitSceneChange("Set facial smoothing") {
+            copy(facialTimeline = facialTimeline.copy(smoothing = value.coerceIn(0f, 0.92f)))
+        }
+    }
+
+    fun addPhonemeSegment(phoneme: String, startMs: Long, endMs: Long) {
+        val seg = studio.dxr.animation.facial.PhonemeSegment(
+            phoneme = phoneme.uppercase(),
+            startMs = startMs.coerceAtLeast(0L),
+            endMs = endMs.coerceAtLeast(startMs + 80L),
+            userEdited = true,
+        )
+        commitSceneChange("Add phoneme segment") {
+            copy(facialTimeline = facialTimeline.copy(phonemeSegments = (facialTimeline.phonemeSegments + seg).sortedBy { it.startMs }))
+        }
+    }
+
+    fun updatePhonemeViseme(segmentId: String, viseme: studio.dxr.animation.facial.DxrViseme) {
+        commitSceneChange("Update phoneme viseme") {
+            copy(
+                facialTimeline = facialTimeline.copy(
+                    phonemeSegments = facialTimeline.phonemeSegments.map {
+                        if (it.id == segmentId) it.copy(mappedViseme = viseme, userEdited = true) else it
+                    },
+                ),
+            )
+        }
+    }
+
+    fun deletePhonemeSegment(segmentId: String) {
+        commitSceneChange("Delete phoneme segment") {
+            copy(facialTimeline = facialTimeline.copy(phonemeSegments = facialTimeline.phonemeSegments.filterNot { it.id == segmentId }))
+        }
+    }
+
+    fun bakePhonemesToVisemes() {
+        val st = _uiState.value
+        val baked = studio.dxr.animation.facial.PhonemeToVisemeMapper.convertSegmentsToVisemeKeyframes(
+            segments = st.scene.facialTimeline.phonemeSegments,
+            fps = st.timeline.fps,
+            transitionFrames = st.scene.facialTimeline.defaultTransitionFrames,
+        )
+        if (baked.isEmpty()) {
+            viewModelScope.launch { _events.emit(StudioEvent.Toast("No phoneme segments to bake", isError = true)) }
+            return
+        }
+        commitSceneChange("Bake phonemes to visemes") {
+            copy(facialTimeline = facialTimeline.copy(visemeKeyframes = baked))
+        }
+        viewModelScope.launch { _events.emit(StudioEvent.Toast("Generated ${baked.size} editable viseme keys")) }
+    }
+
+    fun selectUnifiedExpression(expr: studio.dxr.animation.facial.UnifiedExpression) {
+        commitSceneChange("Expression: ${expr.label}") {
+            copy(facialTimeline = facialTimeline.copy(activeExpression = expr))
+        }
+    }
+
+    fun setUnifiedExpressionIntensity(value: Float) {
+        commitSceneChange("Expression intensity") {
+            copy(facialTimeline = facialTimeline.copy(activeExpressionIntensity = value.coerceIn(0f, 1f)))
+        }
+    }
+
+    fun insertExpressionKeyframe(expr: studio.dxr.animation.facial.UnifiedExpression) {
+        val frame = _uiState.value.timeline.currentFrame
+        commitSceneChange("Add expression key") {
+            val cleaned = facialTimeline.expressionKeyframes.filterNot { it.frame == frame }
+            val next = cleaned + studio.dxr.animation.facial.ExpressionKeyframe(
+                frame = frame,
+                expression = expr,
+                intensity = facialTimeline.activeExpressionIntensity,
+                transitionFrames = facialTimeline.defaultTransitionFrames.coerceAtLeast(2),
+                interpolation = _uiState.value.activeInterpolation,
+            )
+            copy(facialTimeline = facialTimeline.copy(activeExpression = expr, expressionKeyframes = next.sortedBy { it.frame }))
+        }
+    }
+
+    fun deleteExpressionKeyframe(id: String) {
+        commitSceneChange("Delete expression key") {
+            copy(facialTimeline = facialTimeline.copy(expressionKeyframes = facialTimeline.expressionKeyframes.filterNot { it.id == id }))
+        }
+    }
+
+    fun setEyeGaze(lookX: Float, lookY: Float, focusDepth: Float) {
+        _uiState.update { st ->
+            st.copy(
+                scene = st.scene.copy(
+                    facialTimeline = st.scene.facialTimeline.copy(
+                        eyeLookX = lookX.coerceIn(-1f, 1f),
+                        eyeLookY = lookY.coerceIn(-1f, 1f),
+                        eyeFocusDepth = focusDepth.coerceIn(0.2f, 5f),
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun triggerManualBlink(doubleBlink: Boolean) {
+        val f = _uiState.value.timeline.currentFrame
+        val keys = mutableListOf(
+            studio.dxr.animation.facial.EyeKeyframe(frame = f, lookX = _uiState.value.scene.facialTimeline.eyeLookX, lookY = _uiState.value.scene.facialTimeline.eyeLookY, blinkLeft = 0f, blinkRight = 0f),
+            studio.dxr.animation.facial.EyeKeyframe(frame = f + 2, lookX = _uiState.value.scene.facialTimeline.eyeLookX, lookY = _uiState.value.scene.facialTimeline.eyeLookY, blinkLeft = 1f, blinkRight = 1f),
+            studio.dxr.animation.facial.EyeKeyframe(frame = f + 4, lookX = _uiState.value.scene.facialTimeline.eyeLookX, lookY = _uiState.value.scene.facialTimeline.eyeLookY, blinkLeft = 0f, blinkRight = 0f),
+        )
+        if (doubleBlink) {
+            keys += studio.dxr.animation.facial.EyeKeyframe(frame = f + 7, blinkLeft = 1f, blinkRight = 1f)
+            keys += studio.dxr.animation.facial.EyeKeyframe(frame = f + 9, blinkLeft = 0f, blinkRight = 0f)
+        }
+        commitSceneChange(if (doubleBlink) "Add double blink" else "Add blink") {
+            copy(facialTimeline = facialTimeline.copy(eyeKeyframes = (facialTimeline.eyeKeyframes + keys).sortedBy { it.frame }))
+        }
+    }
+
+    fun insertEyeKeyframe() {
+        val f = _uiState.value.timeline.currentFrame
+        val ft = _uiState.value.scene.facialTimeline
+        commitSceneChange("Add eye gaze key") {
+            val cleaned = facialTimeline.eyeKeyframes.filterNot { it.frame == f }
+            copy(
+                facialTimeline = facialTimeline.copy(
+                    eyeKeyframes = (cleaned + studio.dxr.animation.facial.EyeKeyframe(frame = f, lookX = ft.eyeLookX, lookY = ft.eyeLookY, focusDepth = ft.eyeFocusDepth)).sortedBy { it.frame },
+                ),
+            )
+        }
+    }
+
+    fun updateAutoBlinkConfig(transform: studio.dxr.animation.facial.AutoBlinkConfig.() -> studio.dxr.animation.facial.AutoBlinkConfig) {
+        commitSceneChange("Update auto-blink") {
+            copy(facialTimeline = facialTimeline.copy(autoBlink = facialTimeline.autoBlink.transform()))
+        }
+    }
+
+    fun analyzeActiveAudio(sensitivity: Float) {
+        val st = _uiState.value
+        val clip = st.scene.audioScene.selectedClip
+        val wf = clip?.let { st.waveformsByAssetId[it.assetId] }
+        if (clip == null || wf == null) {
+            commitSceneChange("Set analysis sensitivity") {
+                copy(audioScene = audioScene.copy(analysisSensitivity = sensitivity.coerceIn(0.1f, 0.95f)))
+            }
+            return
+        }
+        val analysis = studio.dxr.animation.audio.AudioWaveformAnalyzer.analyzeWaveform(wf, sensitivity = sensitivity.coerceIn(0.1f, 0.95f))
+        commitSceneChange("Analyze audio onsets") {
+            val manualBeats = audioScene.beatMarkers.filter { it.isManual }
+            val merged = (manualBeats + analysis.detectedBeats).sortedBy { it.timeMs }
+            copy(
+                audioScene = audioScene.copy(
+                    analysisSensitivity = sensitivity.coerceIn(0.1f, 0.95f),
+                    analysisByAssetId = audioScene.analysisByAssetId + (clip.assetId to analysis),
+                    beatMarkers = merged,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            _events.emit(StudioEvent.Toast("Detected ${analysis.detectedBeats.size} onsets • BPM est. ${analysis.estimatedBpm?.toInt() ?: "N/A"}"))
+        }
+    }
+
+    fun addManualBeatMarker() {
+        val st = _uiState.value
+        val ms = TimelineMath.frameToMs(st.timeline.currentFrame, st.timeline.fps)
+        val beat = studio.dxr.animation.audio.AudioBeatMarker(timeMs = ms, strength = 1.0f, label = "Manual", isManual = true)
+        commitSceneChange("Add manual beat") {
+            copy(audioScene = audioScene.copy(beatMarkers = (audioScene.beatMarkers + beat).sortedBy { it.timeMs }))
+        }
+    }
+
+    fun deleteBeatMarker(id: String) {
+        commitSceneChange("Delete beat marker") {
+            copy(audioScene = audioScene.copy(beatMarkers = audioScene.beatMarkers.filterNot { it.id == id }))
+        }
+    }
+
+    fun clearAllBeats() {
+        commitSceneChange("Clear beat markers") {
+            copy(audioScene = audioScene.copy(beatMarkers = emptyList()))
+        }
+    }
+
+    fun toggleSnapToBeats(enabled: Boolean) {
+        commitSceneChange("Toggle snap to beats") { copy(audioScene = audioScene.copy(snapToBeats = enabled)) }
+    }
+
+    fun updateBeatRule(ruleId: String, transform: studio.dxr.animation.audio.BeatTriggerRule.() -> studio.dxr.animation.audio.BeatTriggerRule) {
+        commitSceneChange("Update beat rule") {
+            copy(audioScene = audioScene.copy(beatTriggerRules = audioScene.beatTriggerRules.map { if (it.id == ruleId) it.transform() else it }))
+        }
+    }
+
+    fun generateBeatKeyframes() {
+        val st = _uiState.value
+        val beats = st.scene.audioScene.beatMarkers
+        if (beats.isEmpty()) {
+            viewModelScope.launch { _events.emit(StudioEvent.Toast("Add or detect beat markers first", isError = true)) }
+            return
+        }
+        val targetLayerId = st.selectedLayerId ?: st.scene.layers.firstOrNull { it.puppetPart == PuppetPartType.HEAD || it.puppetPart == PuppetPartType.ROOT }?.id
+        val generated = studio.dxr.animation.audio.AudioWaveformAnalyzer.generateBeatKeyframes(
+            beats = beats,
+            rules = st.scene.audioScene.beatTriggerRules,
+            fps = st.timeline.fps,
+            targetLayerId = targetLayerId,
+            baseCameraZoom = st.scene.camera.zoom,
+        )
+        commitSceneChange("Generate beat keyframes") {
+            val nextClip = if (generated.boneKeyframes.isNotEmpty()) {
+                val base = ensureActive3DClip()
+                base.copy(boneKeyframes = (base.boneKeyframes + generated.boneKeyframes).sortedBy { it.frame })
+            } else null
+            copy(
+                keyframes = (keyframes + generated.propertyKeyframes).sortedBy { it.frame },
+                cameraKeyframes = (cameraKeyframes + generated.cameraKeyframes).sortedBy { it.frame },
+                scene3D = if (nextClip != null) replaceOrAddClip(scene3D, nextClip) else scene3D,
+            )
+        }
+        val total = generated.propertyKeyframes.size + generated.cameraKeyframes.size + generated.boneKeyframes.size
+        viewModelScope.launch { _events.emit(StudioEvent.Toast("Generated $total editable beat keyframes")) }
+    }
+
+    // =========================================================================
+    // Phase 6 — Unified Video Composition, Lyrics, Transitions, FX & MP4 Export
+    // =========================================================================
+
+    fun openExportManager() {
+        val st = _uiState.value
+        val project = st.activeProject ?: return
+        val synced = studio.dxr.animation.video.CompositionTimelineOps.syncDefaultsFromScene(st.scene, project.durationMs)
+        _uiState.update {
+            it.copy(
+                showExportManager = true,
+                scene = it.scene.copy(composition = synced),
+            )
+        }
+    }
+
+    fun closeExportManager() {
+        _uiState.update { it.copy(showExportManager = false) }
+    }
+
+    fun updateExportSettings(settings: studio.dxr.animation.video.DxrExportSettings) {
+        commitSceneChange("Update export settings") { copy(exportSettings = settings) }
+    }
+
+    fun setExportDestinationUri(uri: Uri) {
+        runCatching {
+            getApplication<Application>().contentResolver.takePersistableUriPermission(
+                uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }
+        val info = FileStorageManager.inspectDocument(getApplication(), uri)
+        commitSceneChange("Set export destination") {
+            copy(
+                exportSettings = exportSettings.copy(
+                    outputUriString = uri.toString(),
+                    outputFileName = info.displayName.removeSuffix(".mp4").ifBlank { exportSettings.outputFileName },
+                ),
+            )
+        }
+    }
+
+    fun setPreviewQuality(mode: studio.dxr.animation.video.PreviewQualityMode) {
+        commitSceneChange("Set preview quality") {
+            copy(exportSettings = exportSettings.copy(previewQuality = mode))
+        }
+    }
+
+    fun addCompositionClip(trackId: String, name: String) {
+        val st = _uiState.value
+        val startMs = TimelineMath.frameToMs(st.timeline.currentFrame, st.timeline.fps)
+        val track = st.scene.composition.tracks.firstOrNull { it.id == trackId } ?: return
+        val clip = studio.dxr.animation.video.DxrCompositionClip(
+            trackId = trackId,
+            name = name,
+            startMs = startMs,
+            durationMs = 4_000L,
+            workspaceModeHint = when (track.type) {
+                studio.dxr.animation.video.CompositionTrackType.SCENE_3D -> "3D"
+                studio.dxr.animation.video.CompositionTrackType.SCENE_2_5D -> "2.5D"
+                else -> "2D"
+            },
+        )
+        commitSceneChange("Add composition clip") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.addClip(composition, trackId, clip))
+        }
+    }
+
+    fun removeCompositionClip(clipId: String) {
+        commitSceneChange("Remove composition clip") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.removeClip(composition, clipId))
+        }
+    }
+
+    fun moveCompositionClip(clipId: String, newStartMs: Long) {
+        commitSceneChange("Move composition clip") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.moveClip(composition, clipId, newStartMs))
+        }
+    }
+
+    fun trimCompositionClip(clipId: String, trimStartMs: Long, trimEndMs: Long) {
+        commitSceneChange("Trim composition clip") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.trimClip(composition, clipId, trimStartMs, trimEndMs))
+        }
+    }
+
+    fun splitCompositionClipAtPlayhead(clipId: String) {
+        val st = _uiState.value
+        val ms = TimelineMath.frameToMs(st.timeline.currentFrame, st.timeline.fps)
+        commitSceneChange("Split composition clip") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.splitClip(composition, clipId, ms))
+        }
+    }
+
+    fun duplicateCompositionClip(clipId: String) {
+        commitSceneChange("Duplicate composition clip") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.duplicateClip(composition, clipId))
+        }
+    }
+
+    fun updateCompositionClipSpeed(clipId: String, speed: Float) {
+        commitSceneChange("Update clip speed") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.updateClipSpeed(composition, clipId, speed))
+        }
+    }
+
+    fun reorderCompositionTrack(trackId: String, delta: Int) {
+        commitSceneChange("Reorder track") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.reorderTrack(composition, trackId, delta))
+        }
+    }
+
+    fun toggleCompositionTrackMute(trackId: String) {
+        commitSceneChange("Toggle track mute") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.updateTrack(composition, trackId) { it.copy(isMuted = !it.isMuted) })
+        }
+    }
+
+    fun toggleCompositionTrackVisible(trackId: String) {
+        commitSceneChange("Toggle track visibility") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.updateTrack(composition, trackId) { it.copy(isVisible = !it.isVisible) })
+        }
+    }
+
+    fun toggleCompositionTrackLock(trackId: String) {
+        commitSceneChange("Toggle track lock") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.updateTrack(composition, trackId) { it.copy(isLocked = !it.isLocked) })
+        }
+    }
+
+    fun updateCompositionTrackVolume(trackId: String, volume: Float) {
+        commitSceneChange("Update track volume") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.updateTrack(composition, trackId) { it.copy(volume = volume.coerceIn(0f, 1.5f)) })
+        }
+    }
+
+    fun updateCompositionTrackOpacity(trackId: String, opacity: Float) {
+        commitSceneChange("Update track opacity") {
+            copy(composition = studio.dxr.animation.video.CompositionTimelineOps.updateTrack(composition, trackId) { it.copy(opacity = opacity.coerceIn(0f, 1f)) })
+        }
+    }
+
+    fun addLyricCue(text: String) {
+        val st = _uiState.value
+        val startMs = TimelineMath.frameToMs(st.timeline.currentFrame, st.timeline.fps)
+        val cue = studio.dxr.animation.video.DxrLyricCue(text = text, startMs = startMs, endMs = startMs + 3_000L)
+        commitSceneChange("Add lyric cue") {
+            copy(composition = composition.copy(lyrics = (composition.lyrics + cue).sortedBy { it.startMs }))
+        }
+    }
+
+    fun updateLyricCue(cue: studio.dxr.animation.video.DxrLyricCue) {
+        commitSceneChange("Update lyric cue") {
+            copy(composition = composition.copy(lyrics = composition.lyrics.map { if (it.id == cue.id) cue else it }.sortedBy { it.startMs }))
+        }
+    }
+
+    fun deleteLyricCue(id: String) {
+        commitSceneChange("Delete lyric cue") {
+            copy(composition = composition.copy(lyrics = composition.lyrics.filterNot { it.id == id }))
+        }
+    }
+
+    fun addTransition(type: studio.dxr.animation.video.DxrTransitionType) {
+        val st = _uiState.value
+        val startMs = TimelineMath.frameToMs(st.timeline.currentFrame, st.timeline.fps)
+        val tr = studio.dxr.animation.video.DxrTransitionSpec(type = type, startMs = startMs, durationMs = 600L)
+        commitSceneChange("Add transition") {
+            copy(composition = composition.copy(transitions = (composition.transitions + tr).sortedBy { it.startMs }))
+        }
+    }
+
+    fun updateTransition(spec: studio.dxr.animation.video.DxrTransitionSpec) {
+        commitSceneChange("Update transition") {
+            copy(composition = composition.copy(transitions = composition.transitions.map { if (it.id == spec.id) spec else it }))
+        }
+    }
+
+    fun deleteTransition(id: String) {
+        commitSceneChange("Delete transition") {
+            copy(composition = composition.copy(transitions = composition.transitions.filterNot { it.id == id }))
+        }
+    }
+
+    fun addEffect(type: studio.dxr.animation.video.DxrEffectType) {
+        commitSceneChange("Add effect") {
+            val nextIdx = (composition.globalEffects.maxOfOrNull { it.orderIndex } ?: -1) + 1
+            val fx = studio.dxr.animation.video.DxrEffectSpec(type = type, orderIndex = nextIdx)
+            copy(composition = composition.copy(globalEffects = composition.globalEffects + fx))
+        }
+    }
+
+    fun updateEffect(spec: studio.dxr.animation.video.DxrEffectSpec) {
+        commitSceneChange("Update effect") {
+            copy(composition = composition.copy(globalEffects = composition.globalEffects.map { if (it.id == spec.id) spec else it }))
+        }
+    }
+
+    fun deleteEffect(id: String) {
+        commitSceneChange("Delete effect") {
+            copy(composition = composition.copy(globalEffects = composition.globalEffects.filterNot { it.id == id }))
+        }
+    }
+
+    fun reorderEffect(id: String, delta: Int) {
+        commitSceneChange("Reorder effect") {
+            val sorted = composition.globalEffects.sortedBy { it.orderIndex }.toMutableList()
+            val idx = sorted.indexOfFirst { it.id == id }
+            if (idx < 0) return@commitSceneChange this
+            val target = (idx + delta).coerceIn(0, sorted.lastIndex)
+            if (idx == target) return@commitSceneChange this
+            val item = sorted.removeAt(idx)
+            sorted.add(target, item)
+            copy(composition = composition.copy(globalEffects = sorted.mapIndexed { i, e -> e.copy(orderIndex = i) }))
+        }
+    }
+
+    fun insertEffectKeyframe(id: String) {
+        val st = _uiState.value
+        val ms = TimelineMath.frameToMs(st.timeline.currentFrame, st.timeline.fps)
+        commitSceneChange("Insert effect keyframe") {
+            copy(
+                composition = composition.copy(
+                    globalEffects = composition.globalEffects.map { fx ->
+                        if (fx.id != id) fx else {
+                            val kf = studio.dxr.animation.video.DxrEffectKeyframe(timeMs = ms, value = fx.intensity)
+                            fx.copy(keyframes = (fx.keyframes.filterNot { it.timeMs == ms } + kf).sortedBy { it.timeMs })
+                        }
+                    },
+                ),
+            )
+        }
+    }
+
+    fun startMp4Export() {
+        val st = _uiState.value
+        val project = st.activeProject ?: return
+        if (exportController.isExporting) return
+        val syncedComp = studio.dxr.animation.video.CompositionTimelineOps.syncDefaultsFromScene(st.scene, project.durationMs)
+        val settings = st.scene.exportSettings
+        val videoProject = studio.dxr.animation.video.DxrVideoProject(
+            projectId = project.id,
+            title = project.name,
+            widthPx = project.widthPx,
+            heightPx = project.heightPx,
+            fps = settings.fps,
+            composition = syncedComp,
+            exportSettings = settings,
+        )
+        val destUri = settings.outputUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        val appCtx = getApplication<Application>()
+
+        if (settings.useBackgroundService) {
+            studio.dxr.animation.video.DxrExportForegroundService.onCancelRequested = { cancelMp4Export() }
+            studio.dxr.animation.video.DxrExportForegroundService.start(appCtx, "Exporting ${project.name}")
+        }
+
+        exportJob = viewModelScope.launch {
+            val result = exportController.exportToMp4(
+                project = videoProject,
+                scene = st.scene.copy(composition = syncedComp),
+                workspaceMode = project.workspaceMode,
+                waveformsByAssetId = st.waveformsByAssetId,
+                loadedBitmaps = st.loadedBitmaps,
+                destinationUri = destUri,
+                strict3D = true,
+                onProgress = { progress ->
+                    if (settings.useBackgroundService) {
+                        val pct = (progress.progress * 100f).toInt()
+                        studio.dxr.animation.video.DxrExportForegroundService.updateProgress(
+                            appCtx,
+                            "Exporting ${project.name}",
+                            "${progress.status.label} (${progress.renderedFrames}/${progress.frameCount})",
+                            pct,
+                        )
+                    }
+                },
+            )
+            if (settings.useBackgroundService) {
+                studio.dxr.animation.video.DxrExportForegroundService.finish(
+                    appCtx,
+                    "DXR Export ${result.status.label}",
+                    result.outputFileName ?: result.errorMessage ?: result.status.label,
+                )
+            }
+            val msg = when (result.status) {
+                studio.dxr.animation.video.ExportStatus.SUCCEEDED -> "Exported ${result.outputFileName} (${result.fileSizeBytes / 1024} KB)"
+                studio.dxr.animation.video.ExportStatus.CANCELLED -> "Export cancelled"
+                else -> "Export failed: ${result.errorMessage}"
+            }
+            _events.emit(StudioEvent.Toast(msg, isError = result.status == studio.dxr.animation.video.ExportStatus.FAILED))
+        }
+    }
+
+    fun cancelMp4Export() {
+        exportController.cancelExport()
+    }
+
     override fun onCleared() {
         playbackJob?.cancel()
         autoSaveJob?.cancel()
+        exportJob?.cancel()
+        exportController.cancelExport()
+        audioEngine.release()
         super.onCleared()
     }
 }

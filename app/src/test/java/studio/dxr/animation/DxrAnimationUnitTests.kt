@@ -35,7 +35,7 @@ class DxrAnimationUnitTests {
         assertTrue(ProjectValidator.validateProject(project) is ValidationResult.Valid)
         assertEquals("1920×1080", project.resolutionLabel)
         assertEquals(288, project.totalFrames)
-        assertEquals(4, project.projectVersion)
+        assertEquals(6, project.projectVersion)
     }
 
     @Test
@@ -83,6 +83,8 @@ class DxrAnimationUnitTests {
         assertEquals(AssetType.IMAGE, ProjectValidator.classifyAssetType("image/png", "hero.png"))
         assertEquals(AssetType.AUDIO, ProjectValidator.classifyAssetType("audio/flac", "beat.flac"))
         assertEquals(AssetType.AUDIO, ProjectValidator.classifyAssetType(null, "track.wav"))
+        assertEquals(AssetType.AUDIO, ProjectValidator.classifyAssetType(null, "vocal.m4a"))
+        assertEquals(AssetType.AUDIO, ProjectValidator.classifyAssetType(null, "loop.ogg"))
         assertEquals(AssetType.MODEL_3D, ProjectValidator.classifyAssetType("model/gltf-binary", "rig.glb"))
         assertEquals(AssetType.MODEL_3D, ProjectValidator.classifyAssetType(null, "scene.gltf"))
 

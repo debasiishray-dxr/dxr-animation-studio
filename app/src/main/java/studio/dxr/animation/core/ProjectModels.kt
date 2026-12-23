@@ -46,7 +46,7 @@ enum class AssetType(val label: String) {
 data class DxrProject(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val projectVersion: Int = 4,
+    val projectVersion: Int = 6,
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val modifiedAtEpochMs: Long = System.currentTimeMillis(),
     val workspaceMode: WorkspaceMode = WorkspaceMode.MODE_2D,
@@ -131,7 +131,7 @@ object ProjectValidator {
         val lower = fileName.lowercase()
         return when {
             mime.startsWith("image/") || lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp") -> AssetType.IMAGE
-            mime.startsWith("audio/") || lower.endsWith(".wav") || lower.endsWith(".flac") || lower.endsWith(".mp3") -> AssetType.AUDIO
+            mime.startsWith("audio/") || lower.endsWith(".wav") || lower.endsWith(".flac") || lower.endsWith(".mp3") || lower.endsWith(".aac") || lower.endsWith(".m4a") || lower.endsWith(".ogg") || lower.endsWith(".opus") -> AssetType.AUDIO
             lower.endsWith(".glb") || lower.endsWith(".gltf") || mime == "model/gltf-binary" || mime == "model/gltf+json" -> AssetType.MODEL_3D
             else -> AssetType.OTHER
         }

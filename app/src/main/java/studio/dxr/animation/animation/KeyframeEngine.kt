@@ -35,7 +35,7 @@ data class PropertyKeyframe(
 
 @JsonClass(generateAdapter = true)
 data class SceneData(
-    val schemaVersion: Int = 4,
+    val schemaVersion: Int = 6,
     val layers: List<SceneLayer> = emptyList(),
     val keyframes: List<PropertyKeyframe> = emptyList(),
     val playbackStartFrame: Int = 0,
@@ -51,6 +51,12 @@ data class SceneData(
     val depthEnabled: Boolean = true,
     // Phase 4 3D scene fields (defaulted so Phase 1–3 JSON load cleanly)
     val scene3D: studio.dxr.animation.d3.Dxr3DScene = studio.dxr.animation.d3.Dxr3DScene(),
+    // Phase 5 Audio & Unified Facial fields (defaulted so Phase 1–4 JSON load cleanly)
+    val audioScene: studio.dxr.animation.audio.DxrAudioScene = studio.dxr.animation.audio.DxrAudioScene(),
+    val facialTimeline: studio.dxr.animation.facial.DxrFacialTimeline = studio.dxr.animation.facial.DxrFacialTimeline(),
+    // Phase 6 Unified Video Composition & Export Settings (defaulted so Phase 1–5 JSON load cleanly)
+    val composition: studio.dxr.animation.video.DxrComposition = studio.dxr.animation.video.DxrComposition(),
+    val exportSettings: studio.dxr.animation.video.DxrExportSettings = studio.dxr.animation.video.DxrExportSettings(),
 )
 
 object InterpolationMath {

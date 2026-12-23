@@ -24,13 +24,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import studio.dxr.animation.d3.DxrRenderCapabilities
 import studio.dxr.animation.nativebridge.DxrNativeEngine
 import studio.dxr.animation.rendering.FilamentEvaluationNotes
 import studio.dxr.animation.theme.DxrCyan
@@ -46,6 +49,8 @@ fun SettingsScreen(
     assetCount: Int,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val capReport = remember(context) { DxrRenderCapabilities.probe(context) }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -105,30 +110,54 @@ fun SettingsScreen(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("Phase 4 Architecture Status", style = MaterialTheme.typography.titleLarge, color = DxrInkPrimary)
-                    StatusRow("Room Metadata Persistence (v4 + Migrations)", "Active", DxrSuccess)
+                    Text("Phase 7 Architecture Status", style = MaterialTheme.typography.titleLarge, color = DxrInkPrimary)
+                    StatusRow("Room Metadata Persistence (v6 + Migrations)", "Active", DxrSuccess)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     StatusRow("SAF PNG/JPEG/WebP Import & LRU Cache", "Active", DxrSuccess)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    StatusRow("2D Layered Canvas, Hierarchy & Pivots", "Active", DxrSuccess)
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    StatusRow("2.5D Depth Compositor, Camera & Parallax", "Active", DxrSuccess)
+                    StatusRow("2D / 2.5D Compositor & Camera", "Active", DxrSuccess)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     StatusRow("3D Engine (${FilamentEvaluationNotes.CANDIDATE_NAME})", "Integrated", DxrSuccess)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    StatusRow("GLB/glTF Importer, Humanoid Rig & Clips", "Active", DxrSuccess)
+                    StatusRow(
+                        "EGL / Filament Offscreen 3D",
+                        if (capReport.eglAvailable && capReport.filamentNativeAvailable) "Ready" else "Device GPU Req",
+                        if (capReport.eglAvailable && capReport.filamentNativeAvailable) DxrSuccess else DxrWarning,
+                    )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    StatusRow("Keyframe Interpolation & Playback Clock", "Active", DxrSuccess)
+                    StatusRow("Unified Audio Engine & Waveform Sync", "Active", DxrSuccess)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    StatusRow("Command Undo/Redo History", "Active", DxrSuccess)
+                    StatusRow("Lip-Sync (Manual / RMS / Phoneme CSV)", "Active", DxrSuccess)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    StatusRow("Human-to-Character AI Engine", "Interface Only", DxrMagenta)
+                    StatusRow("Unified Composition, Lyrics, Transitions & FX", "Active", DxrSuccess)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    StatusRow("Audio Sync / Video Export", "Interface Only", DxrMagenta)
+                    StatusRow("MP4 Export (MediaCodec H.264 / AAC + FGS)", "Active", DxrSuccess)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    StatusRow("Neural ASR Phoneme Extraction", "CSV Only", DxrMagenta)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     StatusRow("C++17 / JNI Native Layer", if (DxrNativeEngine.isNativeLoaded) "Loaded" else "Prepared", if (DxrNativeEngine.isNativeLoaded) DxrSuccess else DxrWarning)
                     Text(
                         text = DxrNativeEngine.safeEngineVersion(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // Live Device Capability Summary Card
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Device Capability Probe", style = MaterialTheme.typography.titleLarge, color = DxrInkPrimary)
+                    Text(
+                        text = capReport.toReadableSummary(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
