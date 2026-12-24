@@ -75,6 +75,21 @@ interface ProjectDao {
     suspend fun deleteProjectById(id: String)
 }
 
+@Entity(tableName = "character_drafts")
+data class CharacterDraftEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val style: String,
+    val representationType: String,
+    val createdAtEpochMs: Long,
+    val modifiedAtEpochMs: Long,
+    val cutoutPngPath: String?,
+    val glbPreviewPath: String?,
+    val segmentationConfidence: Float,
+    val poseConfidence: Float,
+    val draftJson: String,
+)
+
 @Dao
 interface AssetDao {
     @Query("SELECT * FROM assets ORDER BY importedAtEpochMs DESC")
@@ -86,3 +101,53 @@ interface AssetDao {
     @Query("DELETE FROM assets WHERE id = :id")
     suspend fun deleteAssetById(id: String)
 }
+
+@Dao
+interface CharacterDraftDao {
+    @Query("SELECT * FROM character_drafts ORDER BY modifiedAtEpochMs DESC")
+    fun observeAllDrafts(): Flow<List<CharacterDraftEntity>>
+
+    @Query("SELECT * FROM character_drafts WHERE id = :id LIMIT 1")
+    suspend fun getDraftById(id: String): CharacterDraftEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDraft(draft: CharacterDraftEntity)
+
+    @Query("DELETE FROM character_drafts WHERE id = :id")
+    suspend fun deleteDraftById(id: String)
+}
+
+@Entity(tableName = "reconstructions")
+data class ReconstructionEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val mode: String,
+    val stylePreset: String,
+    val providerType: String,
+    val modelId: String,
+    val primaryGlbPath: String,
+    val textureAtlasPath: String?,
+    val vertexCount: Int,
+    val triangleCount: Int,
+    val overallConfidence: Float,
+    val createdAtEpochMs: Long,
+    val modifiedAtEpochMs: Long,
+    val recordJson: String,
+)
+
+@Dao
+interface ReconstructionDao {
+    @Query("SELECT * FROM reconstructions ORDER BY modifiedAtEpochMs DESC")
+    fun observeAllReconstructions(): Flow<List<ReconstructionEntity>>
+
+    @Query("SELECT * FROM reconstructions WHERE id = :id LIMIT 1")
+    suspend fun getReconstructionById(id: String): ReconstructionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReconstruction(entity: ReconstructionEntity)
+
+    @Query("DELETE FROM reconstructions WHERE id = :id")
+    suspend fun deleteReconstructionById(id: String)
+}
+
+

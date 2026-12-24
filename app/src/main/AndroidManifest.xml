@@ -3,10 +3,12 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Zero-permission SAF and Photo Picker for media.
-         Phase 6 adds only notifications and dataSync FGS for user-initiated MP4 export. -->
+         Phase 6 adds only notifications and dataSync FGS for user-initiated MP4 export.
+         Phase 8.2 adds normal INTERNET permission solely for explicit opt-in HTTPS GPU reconstruction endpoints. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name="studio.dxr.animation.DxrApplication"

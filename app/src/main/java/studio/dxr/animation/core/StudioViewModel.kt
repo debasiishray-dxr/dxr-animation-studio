@@ -285,6 +285,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val exportController = studio.dxr.animation.video.DxrExportController(application)
     private var exportJob: Job? = null
 
+    val humanToCharController = studio.dxr.animation.human2char.HumanToCharController(
+        context = application,
+        scope = viewModelScope,
+        draftRepository = app.characterDraftRepository,
+        assetRepository = assetRepository,
+        onToast = { msg, isError -> _events.emit(StudioEvent.Toast(msg, isError)) },
+    )
+
+    val recon3DController = studio.dxr.animation.recon3d.Recon3DController(
+        context = application,
+        scope = viewModelScope,
+        reconRepository = app.recon3DRepository,
+        assetRepository = assetRepository,
+        onToast = { msg, isError -> _events.emit(StudioEvent.Toast(msg, isError)) },
+    )
+
     init {
         studio.dxr.animation.video.ExportJobStore.cleanupStaleTempFiles(application)
         viewModelScope.launch {
@@ -1508,6 +1524,65 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun openReconstructedGlbInEditor(record: studio.dxr.animation.recon3d.ReconAssetRecord) {
+        val glbPath = record.primaryGlbPath
+        val glbFile = java.io.File(glbPath)
+        if (!glbFile.exists() || glbFile.length() <= 0L) {
+            viewModelScope.launch {
+                _events.emit(StudioEvent.Toast("GLB file missing on disk. Rebuild first.", isError = true))
+            }
+            return
+        }
+        viewModelScope.launch {
+            val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { glbFile.readBytes() }
+            val report = studio.dxr.animation.recon3d.GlbStructureValidator.validate(glbFile.name, bytes)
+            if (!report.isValid) {
+                _events.emit(StudioEvent.Toast("GLB validation failed: ${report.issues.firstOrNull()}", isError = true))
+                return@launch
+            }
+            val asset = AssetReference(
+                displayName = "${record.name}.glb",
+                uriString = "file://${glbFile.absolutePath}",
+                mimeType = "model/gltf-binary",
+                assetType = AssetType.MODEL_3D,
+                sizeBytes = glbFile.length(),
+                localFilePath = glbFile.absolutePath,
+            )
+            assetRepository.save(asset)
+            if (_uiState.value.activeProject == null) {
+                createProject(
+                    name = "${record.name} 3D Scene",
+                    workspaceMode = WorkspaceMode.MODE_3D,
+                    resolution = ResolutionPreset.HD_1080P,
+                    frameRate = 30,
+                    durationSeconds = 10,
+                )
+            }
+            val offsetIdx = _uiState.value.scene.scene3D.objects.size
+            val sceneObj = studio.dxr.animation.d3.Dxr3DSceneObject(
+                id = "recon_${record.id.take(12)}_${offsetIdx}",
+                name = record.name,
+                assetId = asset.id,
+                localFilePath = glbFile.absolutePath,
+                vertexCount = record.vertexCount,
+                posX = if (offsetIdx == 0) 0f else offsetIdx * 0.9f,
+                isBuiltInMannequin = false,
+                isVisible = true,
+            )
+            commitSceneChange("Add reconstructed 3D character") {
+                copy(
+                    scene3D = scene3D.copy(
+                        objects = scene3D.objects + sceneObj,
+                        selectedObjectId = sceneObj.id,
+                    ),
+                )
+            }
+            switchWorkspaceMode(WorkspaceMode.MODE_3D)
+            navigateTo(StudioDestination.ANIMATION_EDITOR)
+            _events.emit(StudioEvent.Toast("Loaded \"${record.name}\" into Filament 3D Editor"))
+        }
+    }
+
     fun select3DObject(objectId: String) {
         _uiState.update { st -> st.copy(scene = st.scene.copy(scene3D = st.scene.scene3D.copy(selectedObjectId = objectId))) }
     }
@@ -2556,6 +2631,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         autoSaveJob?.cancel()
         exportJob?.cancel()
         exportController.cancelExport()
+        humanToCharController.release()
+        recon3DController.release()
         audioEngine.release()
         super.onCleared()
     }

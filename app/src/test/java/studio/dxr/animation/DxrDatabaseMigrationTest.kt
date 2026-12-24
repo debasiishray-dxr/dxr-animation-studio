@@ -104,7 +104,7 @@ class DxrDatabaseMigrationTest {
         rawDb.close()
 
         val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
-            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6)
+            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6, DxrDatabase.MIGRATION_6_7, DxrDatabase.MIGRATION_7_8)
             .build()
 
         try {
@@ -228,7 +228,7 @@ class DxrDatabaseMigrationTest {
         rawDb.close()
 
         val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
-            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6)
+            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6, DxrDatabase.MIGRATION_6_7, DxrDatabase.MIGRATION_7_8)
             .build()
 
         try {
@@ -442,7 +442,7 @@ class DxrDatabaseMigrationTest {
         rawDb.close()
 
         val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
-            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6)
+            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6, DxrDatabase.MIGRATION_6_7, DxrDatabase.MIGRATION_7_8)
             .build()
 
         try {
@@ -589,7 +589,7 @@ class DxrDatabaseMigrationTest {
         rawDb.close()
 
         val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
-            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6)
+            .addMigrations(DxrDatabase.MIGRATION_1_2, DxrDatabase.MIGRATION_2_3, DxrDatabase.MIGRATION_3_4, DxrDatabase.MIGRATION_4_5, DxrDatabase.MIGRATION_5_6, DxrDatabase.MIGRATION_6_7, DxrDatabase.MIGRATION_7_8)
             .build()
 
         try {
@@ -755,6 +755,8 @@ class DxrDatabaseMigrationTest {
                 DxrDatabase.MIGRATION_3_4,
                 DxrDatabase.MIGRATION_4_5,
                 DxrDatabase.MIGRATION_5_6,
+                DxrDatabase.MIGRATION_6_7,
+                DxrDatabase.MIGRATION_7_8,
             )
             .build()
 
@@ -838,6 +840,256 @@ class DxrDatabaseMigrationTest {
             assertEquals(24, reopened.effectiveScene.exportSettings.fps)
         } finally {
             db.close()
+        }
+    }
+
+    @Test
+    fun migration6To7_preservesPhase6ProjectsAndPersistsCharacterDrafts() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_dxr_6_7.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val rawDb = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `projects` (
+                `id` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `projectVersion` INTEGER NOT NULL,
+                `createdAtEpochMs` INTEGER NOT NULL,
+                `modifiedAtEpochMs` INTEGER NOT NULL,
+                `workspaceMode` TEXT NOT NULL,
+                `renderMode` TEXT NOT NULL,
+                `widthPx` INTEGER NOT NULL,
+                `heightPx` INTEGER NOT NULL,
+                `frameRate` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL,
+                `thumbnailPath` TEXT,
+                `assetIdsJson` TEXT NOT NULL,
+                `sceneJson` TEXT NOT NULL DEFAULT '',
+                `schemaVersion` INTEGER NOT NULL DEFAULT 6,
+                `depthPlaneCount` INTEGER NOT NULL DEFAULT 3,
+                `cameraKeyframeCount` INTEGER NOT NULL DEFAULT 0,
+                `model3DCount` INTEGER NOT NULL DEFAULT 0,
+                `animationClipCount` INTEGER NOT NULL DEFAULT 0,
+                `hasSkeleton` INTEGER NOT NULL DEFAULT 0,
+                `audioClipCount` INTEGER NOT NULL DEFAULT 0,
+                `beatMarkerCount` INTEGER NOT NULL DEFAULT 0,
+                `hasLipSync` INTEGER NOT NULL DEFAULT 0,
+                `compositionClipCount` INTEGER NOT NULL DEFAULT 0,
+                `lyricCueCount` INTEGER NOT NULL DEFAULT 0,
+                `effectCount` INTEGER NOT NULL DEFAULT 0,
+                `lastExportStatus` TEXT NOT NULL DEFAULT 'IDLE',
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `assets` (
+                `id` TEXT NOT NULL,
+                `projectId` TEXT,
+                `displayName` TEXT NOT NULL,
+                `uriString` TEXT NOT NULL,
+                `mimeType` TEXT NOT NULL,
+                `assetType` TEXT NOT NULL,
+                `sizeBytes` INTEGER NOT NULL,
+                `importedAtEpochMs` INTEGER NOT NULL,
+                `localFilePath` TEXT,
+                `widthPx` INTEGER NOT NULL DEFAULT 0,
+                `heightPx` INTEGER NOT NULL DEFAULT 0,
+                `hasAlpha` INTEGER NOT NULL DEFAULT 0,
+                `contentHash` TEXT,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        rawDb.execSQL(
+            """
+            INSERT INTO `projects` VALUES (
+                'p6-proj', 'Phase 6 Video', 6, 1700000000000, 1700000010000,
+                'MODE_3D', 'BALANCED', 1920, 1080, 30, 12000, NULL, '[]', '', 6,
+                3, 0, 1, 1, 1, 1, 4, 1, 2, 1, 1, 'SUCCEEDED'
+            )
+            """.trimIndent(),
+        )
+        rawDb.version = 6
+        rawDb.close()
+
+        val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
+            .addMigrations(
+                DxrDatabase.MIGRATION_1_2,
+                DxrDatabase.MIGRATION_2_3,
+                DxrDatabase.MIGRATION_3_4,
+                DxrDatabase.MIGRATION_4_5,
+                DxrDatabase.MIGRATION_5_6,
+                DxrDatabase.MIGRATION_6_7,
+                DxrDatabase.MIGRATION_7_8,
+            )
+            .build()
+
+        try {
+            val projRepo = ProjectRepository(migratedDb.projectDao())
+            val loadedProj = projRepo.getById("p6-proj")
+            assertNotNull(loadedProj)
+            assertEquals("Phase 6 Video", loadedProj!!.name)
+            assertEquals(WorkspaceMode.MODE_3D, loadedProj.workspaceMode)
+
+            val draftRepo = studio.dxr.animation.human2char.CharacterDraftRepository(migratedDb.characterDraftDao())
+            val draft = studio.dxr.animation.human2char.CharacterDraft(
+                id = "migrated-draft-1",
+                name = "Migrated Character",
+                spec = studio.dxr.animation.character.CustomCharacterSpec(name = "Migrated Character"),
+                segmentationConfidence = 0.8f,
+                poseConfidence = 0.72f,
+            )
+            draftRepo.save(draft)
+            val drafts = draftRepo.drafts.first()
+            assertEquals(1, drafts.size)
+            assertEquals("Migrated Character", drafts.first().name)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun migration7To8_preservesPhase7DataAndPersistsReconstructions(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_dxr_7_8.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val rawDb = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `projects` (
+                `id` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `projectVersion` INTEGER NOT NULL,
+                `createdAtEpochMs` INTEGER NOT NULL,
+                `modifiedAtEpochMs` INTEGER NOT NULL,
+                `workspaceMode` TEXT NOT NULL,
+                `renderMode` TEXT NOT NULL,
+                `widthPx` INTEGER NOT NULL,
+                `heightPx` INTEGER NOT NULL,
+                `frameRate` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL,
+                `thumbnailPath` TEXT,
+                `assetIdsJson` TEXT NOT NULL,
+                `sceneJson` TEXT NOT NULL DEFAULT '',
+                `schemaVersion` INTEGER NOT NULL DEFAULT 6,
+                `depthPlaneCount` INTEGER NOT NULL DEFAULT 3,
+                `cameraKeyframeCount` INTEGER NOT NULL DEFAULT 0,
+                `model3DCount` INTEGER NOT NULL DEFAULT 0,
+                `animationClipCount` INTEGER NOT NULL DEFAULT 0,
+                `hasSkeleton` INTEGER NOT NULL DEFAULT 0,
+                `audioClipCount` INTEGER NOT NULL DEFAULT 0,
+                `beatMarkerCount` INTEGER NOT NULL DEFAULT 0,
+                `hasLipSync` INTEGER NOT NULL DEFAULT 0,
+                `compositionClipCount` INTEGER NOT NULL DEFAULT 0,
+                `lyricCueCount` INTEGER NOT NULL DEFAULT 0,
+                `effectCount` INTEGER NOT NULL DEFAULT 0,
+                `lastExportStatus` TEXT NOT NULL DEFAULT 'IDLE',
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `assets` (
+                `id` TEXT NOT NULL,
+                `projectId` TEXT,
+                `displayName` TEXT NOT NULL,
+                `uriString` TEXT NOT NULL,
+                `mimeType` TEXT NOT NULL,
+                `assetType` TEXT NOT NULL,
+                `sizeBytes` INTEGER NOT NULL,
+                `importedAtEpochMs` INTEGER NOT NULL,
+                `localFilePath` TEXT,
+                `widthPx` INTEGER NOT NULL DEFAULT 0,
+                `heightPx` INTEGER NOT NULL DEFAULT 0,
+                `hasAlpha` INTEGER NOT NULL DEFAULT 0,
+                `contentHash` TEXT,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        rawDb.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `character_drafts` (
+                `id` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `style` TEXT NOT NULL,
+                `representationType` TEXT NOT NULL,
+                `createdAtEpochMs` INTEGER NOT NULL,
+                `modifiedAtEpochMs` INTEGER NOT NULL,
+                `segmentationConfidence` REAL NOT NULL,
+                `poseConfidence` REAL NOT NULL,
+                `glbPreviewPath` TEXT,
+                `cutoutPngPath` TEXT,
+                `draftJson` TEXT NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        rawDb.execSQL(
+            """
+            INSERT INTO `character_drafts` VALUES (
+                'p7-draft-1', 'Existing 8.1 Draft', 'MODERN_GEN_Z', 'CUTOUT_2_5D',
+                1700000000000, 1700000010000, 0.88, 0.81, NULL, NULL, '{}'
+            )
+            """.trimIndent(),
+        )
+        rawDb.version = 7
+        rawDb.close()
+
+        val migratedDb = Room.databaseBuilder(context, DxrDatabase::class.java, dbName)
+            .addMigrations(
+                DxrDatabase.MIGRATION_1_2,
+                DxrDatabase.MIGRATION_2_3,
+                DxrDatabase.MIGRATION_3_4,
+                DxrDatabase.MIGRATION_4_5,
+                DxrDatabase.MIGRATION_5_6,
+                DxrDatabase.MIGRATION_6_7,
+                DxrDatabase.MIGRATION_7_8,
+            )
+            .build()
+
+        try {
+            val draftDao = migratedDb.characterDraftDao()
+            assertEquals("Existing 8.1 Draft", draftDao.getDraftById("p7-draft-1")?.name)
+
+            val reconRepo = studio.dxr.animation.recon3d.Recon3DRepository(migratedDb.reconstructionDao())
+            val record = studio.dxr.animation.recon3d.ReconAssetRecord(
+                id = "migrated-recon-1",
+                name = "Migrated 3D Hero",
+                primaryGlbPath = "/files/dxr_recon3d/migrated-recon-1/character_lod0.glb",
+                vertexCount = 640,
+                triangleCount = 920,
+                overallConfidence = 0.72f,
+                geometrySourceLabel = "Silhouette Lofted (Non-Neural)",
+                provenance = studio.dxr.animation.recon3d.ReconProvenance(
+                    providerType = studio.dxr.animation.recon3d.ReconProviderType.LOCAL_SILHOUETTE_GEOMETRY,
+                    modelId = studio.dxr.animation.recon3d.ImageTo3DModelRegistry.LOCAL_SILHOUETTE_LOFTER.id,
+                    modelVersion = "1.0.0",
+                    license = "Apache-2.0 + DXR internal",
+                    isNeuralAiReconstruction = false,
+                    processedLocally = true,
+                ),
+            )
+            reconRepo.save(record)
+            val loaded = reconRepo.getById("migrated-recon-1")
+            assertNotNull(loaded)
+            assertEquals("Migrated 3D Hero", loaded!!.name)
+            assertEquals(920, loaded.triangleCount)
+            assertEquals(false, loaded.provenance.isNeuralAiReconstruction)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
         }
     }
 }

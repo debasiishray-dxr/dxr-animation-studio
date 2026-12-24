@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="dxr_videos" path="dxr_videos/" />
+    <files-path name="dxr_character_exports" path="dxr_character_exports/" />
+    <files-path name="dxr_recon_exports" path="dxr_recon_exports/" />
     <cache-path name="dxr_exports" path="dxr_exports/" />
 </paths>

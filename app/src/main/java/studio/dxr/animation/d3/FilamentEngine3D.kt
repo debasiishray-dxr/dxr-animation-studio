@@ -591,6 +591,30 @@ class FilamentEngine3D : Renderer3D {
         }
     }
 
+    private var transparentBackgroundEnabled: Boolean = false
+
+    fun setTransparentBackground(enabled: Boolean) {
+        transparentBackgroundEnabled = enabled
+        val vw = view ?: return
+        val scn = scene ?: return
+        val rend = renderer ?: return
+        if (enabled) {
+            vw.blendMode = View.BlendMode.TRANSLUCENT
+            scn.skybox = null
+            val opts = rend.clearOptions
+            opts.clear = true
+            opts.clearColor = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
+            rend.clearOptions = opts
+        } else {
+            vw.blendMode = View.BlendMode.OPAQUE
+            scn.skybox = skybox
+            val opts = rend.clearOptions
+            opts.clear = true
+            opts.clearColor = doubleArrayOf(0.05, 0.06, 0.10, 1.0)
+            rend.clearOptions = opts
+        }
+    }
+
     private fun applyEnvironment(eng: Engine, scn: Scene, env: Dxr3DEnvironment) {
         view?.isShadowingEnabled = env.shadowsEnabled
         indirectLight?.intensity = env.ambientIntensity.coerceAtLeast(1_000f)
@@ -600,7 +624,10 @@ class FilamentEngine3D : Renderer3D {
             .color(Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f, 1f)
             .build(eng)
         skybox = sb
-        scn.skybox = sb
+        if (!transparentBackgroundEnabled) {
+            scn.skybox = sb
+        }
+        setTransparentBackground(transparentBackgroundEnabled)
         camera?.setExposure(16f, 1f / 125f, 100f * Math.pow(2.0, env.exposure.toDouble()).toFloat())
     }
 

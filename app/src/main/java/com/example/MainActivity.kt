@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -78,6 +79,9 @@ import studio.dxr.animation.core.StudioUiState
 import studio.dxr.animation.core.StudioViewModel
 import studio.dxr.animation.feature.assets.AssetLibraryScreen
 import studio.dxr.animation.feature.character.CharacterStudioScreen
+import studio.dxr.animation.feature.character.HumanToCharActions
+import studio.dxr.animation.feature.character.Recon3DActions
+import studio.dxr.animation.recon3d.ReconViewRole
 import studio.dxr.animation.audio.AudioStudioActions
 import studio.dxr.animation.audio.AudioTrackRole
 import studio.dxr.animation.video.CompositionTimelineOps
@@ -115,6 +119,8 @@ private fun DxrStudioRoot(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val projects by viewModel.projects.collectAsStateWithLifecycle()
     val assets by viewModel.assets.collectAsStateWithLifecycle()
+    val humanToCharState by viewModel.humanToCharController.state.collectAsStateWithLifecycle()
+    val reconState by viewModel.recon3DController.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var pendingExportProject by remember { mutableStateOf<DxrProject?>(null) }
@@ -150,6 +156,40 @@ private fun DxrStudioRoot(
     ) { uri ->
         if (uri != null) {
             viewModel.importCharacterImageToEditor(uri, assignToSelectedLayer = false)
+        }
+    }
+
+    val humanToCharPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.humanToCharController.importPhoto(uri)
+        }
+    }
+
+    val humanToCharSafLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.humanToCharController.importPhoto(uri)
+        }
+    }
+
+    var pendingReconRole by remember { mutableStateOf(ReconViewRole.FRONT) }
+
+    val reconPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.recon3DController.importViewPhoto(pendingReconRole, uri)
+        }
+    }
+
+    val reconSafLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.recon3DController.importViewPhoto(pendingReconRole, uri)
         }
     }
 
@@ -330,16 +370,98 @@ private fun DxrStudioRoot(
                                 onNavigate = viewModel::navigateTo,
                             )
 
-                            StudioDestination.CHARACTER_STUDIO -> CharacterStudioScreen(
-                                selectedTabIndex = state.characterTabIndex,
-                                selectedTemplateId = state.selectedTemplateId,
-                                selectedStyleFilter = state.selectedStyleFilter,
-                                customSpec = state.customCharacter,
-                                onSelectTab = viewModel::setCharacterTab,
-                                onSelectStyleFilter = viewModel::selectStyleFilter,
-                                onSelectTemplate = viewModel::selectTemplate,
-                                onUpdateCustomSpec = viewModel::updateCustomCharacter,
-                            )
+                            StudioDestination.CHARACTER_STUDIO -> {
+                                val h2c = viewModel.humanToCharController
+                                val h2cActions = remember(h2c) {
+                                    HumanToCharActions(
+                                        onSelectStep = h2c::setStep,
+                                        onPickPhoto = {
+                                            humanToCharPhotoPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            )
+                                        },
+                                        onPickPhotoSafFallback = {
+                                            humanToCharSafLauncher.launch(arrayOf("image/jpeg", "image/png", "image/webp", "image/*"))
+                                        },
+                                        onRemovePhoto = h2c::removePhoto,
+                                        onSelectCropPreset = h2c::selectCropPreset,
+                                        onUpdateCropRect = h2c::updateCropRect,
+                                        onToggleNormalizeLighting = h2c::toggleNormalizeLighting,
+                                        onRefreshModels = h2c::refreshModelHealth,
+                                        onStartAnalysis = h2c::startAnalysis,
+                                        onCancelAnalysis = h2c::cancelAnalysis,
+                                        onUpdateDraftSpec = h2c::updateDraftSpec,
+                                        onSelectJointPart = h2c::selectJointPart,
+                                        onUpdateJointRotation = h2c::updateJointRotation,
+                                        onResetJoints = h2c::resetJoints,
+                                        onToggleSkeletonOverlay = h2c::toggleSkeletonOverlay,
+                                        onToggleReferenceUnderlay = h2c::toggleReferenceUnderlay,
+                                        onSetCompareMode = h2c::setCompareMode,
+                                        onGenerateGlbPreview = h2c::generateGlbMannequinPreview,
+                                        onSaveDraft = h2c::saveDraft,
+                                        onReopenDraft = h2c::reopenDraft,
+                                        onDeleteDraft = h2c::deleteDraft,
+                                        onExportDraftBundle = h2c::exportDraftBundle,
+                                        onRegisterInAssetLibrary = h2c::registerDraftInAssetLibrary,
+                                    )
+                                }
+                                val recon = viewModel.recon3DController
+                                val reconActions = remember(recon, viewModel) {
+                                    Recon3DActions(
+                                        onSelectStep = recon::setStep,
+                                        onSetCharacterName = recon::setCharacterName,
+                                        onSetMode = recon::setMode,
+                                        onPickViewPhoto = { role ->
+                                            pendingReconRole = role
+                                            reconPhotoPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            )
+                                        },
+                                        onPickViewPhotoSaf = { role ->
+                                            pendingReconRole = role
+                                            reconSafLauncher.launch(arrayOf("image/jpeg", "image/png", "image/webp", "image/*"))
+                                        },
+                                        onRemoveViewPhoto = recon::removeViewPhoto,
+                                        onImportFromPhase81Draft = recon::loadFromPhase81Draft,
+                                        onSelectStylePreset = recon::selectStylePreset,
+                                        onSelectPolygonBudget = recon::selectPolygonBudget,
+                                        onToggleGenerateLods = recon::toggleGenerateLods,
+                                        onSelectHairStyle = recon::selectHairStyle,
+                                        onUpdateAppearance = recon::updateAppearance,
+                                        onSetProviderType = recon::setProviderType,
+                                        onSelectModel = recon::selectModel,
+                                        onUpdateExternalEndpoint = recon::updateExternalEndpoint,
+                                        onSetExternalConsent = recon::setExternalConsent,
+                                        onStartReconstruction = recon::startReconstruction,
+                                        onCancelReconstruction = recon::cancelReconstruction,
+                                        onSelectCameraAngle = recon::setCameraAngle,
+                                        onSelectLighting = recon::setLightingPreset,
+                                        onToggleWireframe = recon::toggleWireframeOverlay,
+                                        onToggleTransparentBg = recon::toggleTransparentPreviewBg,
+                                        onSelectLod = recon::selectLodLevel,
+                                        onSaveRecord = recon::saveActiveRecord,
+                                        onExportGlb = recon::exportValidatedGlb,
+                                        onOpenIn3DEditor = viewModel::openReconstructedGlbInEditor,
+                                        onReopenRecord = recon::reopenRecord,
+                                        onDeleteRecord = recon::deleteRecord,
+                                    )
+                                }
+                                CharacterStudioScreen(
+                                    selectedTabIndex = state.characterTabIndex,
+                                    selectedTemplateId = state.selectedTemplateId,
+                                    selectedStyleFilter = state.selectedStyleFilter,
+                                    customSpec = state.customCharacter,
+                                    onSelectTab = viewModel::setCharacterTab,
+                                    onSelectStyleFilter = viewModel::selectStyleFilter,
+                                    onSelectTemplate = viewModel::selectTemplate,
+                                    onUpdateCustomSpec = viewModel::updateCustomCharacter,
+                                    humanToCharState = humanToCharState,
+                                    humanToCharActions = h2cActions,
+                                    reconState = reconState,
+                                    reconActions = reconActions,
+                                    latestPhase81Draft = humanToCharState.draft,
+                                )
+                            }
 
                             StudioDestination.ANIMATION_EDITOR -> AnimationEditorDestination(
                                 viewModel = viewModel,

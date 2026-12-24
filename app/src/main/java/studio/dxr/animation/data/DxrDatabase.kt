@@ -8,13 +8,20 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ProjectEntity::class, AssetEntity::class],
-    version = 6,
+    entities = [
+        ProjectEntity::class,
+        AssetEntity::class,
+        CharacterDraftEntity::class,
+        ReconstructionEntity::class,
+    ],
+    version = 8,
     exportSchema = false,
 )
 abstract class DxrDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
     abstract fun assetDao(): AssetDao
+    abstract fun characterDraftDao(): CharacterDraftDao
+    abstract fun reconstructionDao(): ReconstructionDao
 
     companion object {
         @Volatile
@@ -68,6 +75,55 @@ abstract class DxrDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `character_drafts` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `style` TEXT NOT NULL,
+                        `representationType` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `modifiedAtEpochMs` INTEGER NOT NULL,
+                        `cutoutPngPath` TEXT,
+                        `glbPreviewPath` TEXT,
+                        `segmentationConfidence` REAL NOT NULL,
+                        `poseConfidence` REAL NOT NULL,
+                        `draftJson` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reconstructions` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `mode` TEXT NOT NULL,
+                        `stylePreset` TEXT NOT NULL,
+                        `providerType` TEXT NOT NULL,
+                        `modelId` TEXT NOT NULL,
+                        `primaryGlbPath` TEXT NOT NULL,
+                        `textureAtlasPath` TEXT,
+                        `vertexCount` INTEGER NOT NULL,
+                        `triangleCount` INTEGER NOT NULL,
+                        `overallConfidence` REAL NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `modifiedAtEpochMs` INTEGER NOT NULL,
+                        `recordJson` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun getInstance(context: Context): DxrDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -75,7 +131,15 @@ abstract class DxrDatabase : RoomDatabase() {
                     DxrDatabase::class.java,
                     "dxr_animation.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8,
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

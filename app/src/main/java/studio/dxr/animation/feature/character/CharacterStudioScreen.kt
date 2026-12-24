@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import studio.dxr.animation.character.BodyType
@@ -53,6 +54,9 @@ import studio.dxr.animation.character.HairStyle
 import studio.dxr.animation.character.HumanToCharStage
 import studio.dxr.animation.character.OutfitStyle
 import studio.dxr.animation.character.ReadymadeCharacterTemplate
+import studio.dxr.animation.human2char.CharacterDraft
+import studio.dxr.animation.human2char.HumanToCharUiState
+import studio.dxr.animation.recon3d.ReconUiState
 import studio.dxr.animation.theme.DxrCyan
 import studio.dxr.animation.theme.DxrInkPrimary
 import studio.dxr.animation.theme.DxrMagenta
@@ -72,11 +76,17 @@ fun CharacterStudioScreen(
     onSelectTemplate: (ReadymadeCharacterTemplate) -> Unit,
     onUpdateCustomSpec: (CustomCharacterSpec.() -> CustomCharacterSpec) -> Unit,
     modifier: Modifier = Modifier,
+    humanToCharState: HumanToCharUiState = HumanToCharUiState(),
+    humanToCharActions: HumanToCharActions = HumanToCharActions(),
+    reconState: ReconUiState = ReconUiState(),
+    reconActions: Recon3DActions = Recon3DActions(),
+    latestPhase81Draft: CharacterDraft? = null,
 ) {
     val tabs = listOf(
         stringResource(R.string.character_tab_readymade),
         stringResource(R.string.character_tab_custom),
         stringResource(R.string.character_tab_human2char),
+        stringResource(R.string.character_tab_recon3d),
     )
 
     Box(
@@ -105,12 +115,12 @@ fun CharacterStudioScreen(
                         color = DxrInkPrimary,
                     )
                     Text(
-                        text = "Spec builder & Human-to-Character architecture",
+                        text = "Spec builder, 2D cutout AI & 3D character reconstruction",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                DxrBadgePill(text = "Phase 1 Spec", accent = DxrMagenta)
+                DxrBadgePill(text = "Phase 8.2 AI", accent = DxrCyan)
             }
 
             // Segmented tab bar
@@ -137,9 +147,11 @@ fun CharacterStudioScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) DxrInkPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 4.dp),
                             )
                         }
                     }
@@ -157,7 +169,15 @@ fun CharacterStudioScreen(
                     spec = customSpec,
                     onUpdate = onUpdateCustomSpec,
                 )
-                else -> HumanToCharacterSection()
+                2 -> HumanToCharacterScreen(
+                    state = humanToCharState,
+                    actions = humanToCharActions,
+                )
+                else -> Reconstruction3DScreen(
+                    state = reconState,
+                    actions = reconActions,
+                    latestPhase81Draft = latestPhase81Draft,
+                )
             }
         }
     }

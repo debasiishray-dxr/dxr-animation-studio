@@ -45,7 +45,8 @@
     <string name="character_tab_readymade">Readymade</string>
     <string name="character_tab_custom">Custom</string>
     <string name="character_tab_human2char">Human-to-Character</string>
-    <string name="character_foundation_notice">AI generation and photo conversion are architecture-only in Phase 1. User photos stay local and are never uploaded without explicit consent.</string>
+    <string name="character_tab_recon3d">3D AI</string>
+    <string name="character_foundation_notice">Photos are processed 100% locally on your device using MediaPipe Tasks Vision. Nothing is uploaded. Single-photo drafts are editable 2D/2.5D cutouts with pose rigs (3D export produces a stylized mannequin preview, not a reconstructed human mesh).</string>
 
     <!-- Assets -->
     <string name="assets_import_button">Import via SAF</string>

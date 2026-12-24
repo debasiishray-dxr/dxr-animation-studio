@@ -71,6 +71,9 @@ android {
     compose = true
     buildConfig = true
   }
+  androidResources {
+    noCompress += listOf("tflite", "task")
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -137,6 +140,8 @@ dependencies {
   implementation(libs.filament.android)
   implementation(libs.filament.gltfio)
   implementation(libs.filament.utils)
+  implementation(libs.mediapipe.tasks.vision)
+  implementation(libs.androidx.exifinterface)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

@@ -41,7 +41,25 @@ object DxrMannequinGlbBuilder {
         LimbSpec(HumanoidBone.RIGHT_FOOT, Vec3(0f, -0.03f, 0.06f), Vec3(0.10f, 0.07f, 0.22f), 3),
     )
 
-    fun buildGlbBytes(): ByteArray {
+    fun buildGlbBytes(): ByteArray = buildStyledGlbBytes(
+        outfitHex = 0xFFD92447L,
+        pantsHex = 0xFF292E42L,
+        skinHex = 0xFFE0B89EL,
+        accentHex = 0xFF26C2F5L,
+        bodyScaleX = 1.0f,
+        bodyScaleY = 1.0f,
+    )
+
+    fun buildStyledGlbBytes(
+        outfitHex: Long,
+        pantsHex: Long,
+        skinHex: Long,
+        accentHex: Long,
+        bodyScaleX: Float = 1.0f,
+        bodyScaleY: Float = 1.0f,
+    ): ByteArray {
+        val sx = bodyScaleX.coerceIn(0.75f, 1.35f)
+        val sy = bodyScaleY.coerceIn(0.75f, 1.25f)
         val bin = ByteArrayOutputStream()
         val bufferViews = mutableListOf<String>()
         val accessors = mutableListOf<String>()
@@ -50,11 +68,11 @@ object DxrMannequinGlbBuilder {
 
         // Build real axis-aligned box geometry with outward normals for every limb
         limbSpecs.forEachIndexed { meshIdx, spec ->
-            val hx = spec.size.x * 0.5f
-            val hy = spec.size.y * 0.5f
-            val hz = spec.size.z * 0.5f
+            val hx = spec.size.x * 0.5f * if (spec.bone == HumanoidBone.HEAD) 1f else sx
+            val hy = spec.size.y * 0.5f * sy
+            val hz = spec.size.z * 0.5f * if (spec.bone == HumanoidBone.HEAD) 1f else sx
             val cx = spec.centerOffset.x
-            val cy = spec.centerOffset.y
+            val cy = spec.centerOffset.y * sy
             val cz = spec.centerOffset.z
 
             val positions = floatArrayOf(
@@ -88,7 +106,6 @@ object DxrMannequinGlbBuilder {
                 20, 21, 22, 20, 22, 23,
             )
 
-            // Position buffer view + accessor
             val posOffset = bin.size()
             val posBytes = ByteBuffer.allocate(positions.size * 4).order(ByteOrder.LITTLE_ENDIAN)
             positions.forEach { posBytes.putFloat(it) }
@@ -100,7 +117,6 @@ object DxrMannequinGlbBuilder {
                 """{"bufferView":$posBv,"componentType":5126,"count":24,"type":"VEC3","min":[${cx - hx},${cy - hy},${cz - hz}],"max":[${cx + hx},${cy + hy},${cz + hz}]}""",
             )
 
-            // Normal buffer view + accessor
             val normOffset = bin.size()
             val normBytes = ByteBuffer.allocate(normals.size * 4).order(ByteOrder.LITTLE_ENDIAN)
             normals.forEach { normBytes.putFloat(it) }
@@ -110,7 +126,6 @@ object DxrMannequinGlbBuilder {
             val normAcc = accessors.size
             accessors.add("""{"bufferView":$normBv,"componentType":5126,"count":24,"type":"VEC3"}""")
 
-            // Index buffer view + accessor
             val idxOffset = bin.size()
             val idxBytes = ByteBuffer.allocate(indices.size * 2).order(ByteOrder.LITTLE_ENDIAN)
             indices.forEach { idxBytes.putShort(it) }
@@ -120,7 +135,6 @@ object DxrMannequinGlbBuilder {
             val idxAcc = accessors.size
             accessors.add("""{"bufferView":$idxBv,"componentType":5123,"count":36,"type":"SCALAR"}""")
 
-            // 4-byte align
             while (bin.size() % 4 != 0) bin.write(0)
 
             meshes.add(
@@ -129,7 +143,6 @@ object DxrMannequinGlbBuilder {
             nodeToMesh[spec.bone] = meshIdx
         }
 
-        // Build 20-bone node hierarchy matching HumanoidBone ordinals
         val childrenMap = mutableMapOf<HumanoidBone, MutableList<Int>>()
         HumanoidBone.entries.forEach { bone ->
             bone.parentBone?.let { p ->
@@ -141,18 +154,24 @@ object DxrMannequinGlbBuilder {
             val children = childrenMap[bone].orEmpty()
             val parts = mutableListOf<String>()
             parts.add(""""name":"${bone.name}"""")
-            parts.add(""""translation":[${t.x},${t.y},${t.z}]""")
+            parts.add(""""translation":[${t.x * sx},${t.y * sy},${t.z}]""")
             if (children.isNotEmpty()) parts.add(""""children":[${children.joinToString(",")}]""")
             nodeToMesh[bone]?.let { mIdx -> parts.add(""""mesh":$mIdx""") }
             "{${parts.joinToString(",")}}"
         }
 
-        // 4 studio PBR materials: Suit Jacket, Pants, Skin, Accent Boots
+        fun rgbaJson(hex: Long): String {
+            val r = (((hex shr 16) and 0xFF) / 255.0)
+            val g = (((hex shr 8) and 0xFF) / 255.0)
+            val b = ((hex and 0xFF) / 255.0)
+            return "[%.3f,%.3f,%.3f,1.0]".format(java.util.Locale.US, r, g, b)
+        }
+
         val materialsJson = """[
-            {"name":"Suit Crimson","pbrMetallicRoughness":{"baseColorFactor":[0.85,0.14,0.28,1.0],"metallicFactor":0.18,"roughnessFactor":0.42}},
-            {"name":"Pants Charcoal","pbrMetallicRoughness":{"baseColorFactor":[0.16,0.18,0.26,1.0],"metallicFactor":0.12,"roughnessFactor":0.62}},
-            {"name":"Mannequin Skin","pbrMetallicRoughness":{"baseColorFactor":[0.88,0.72,0.62,1.0],"metallicFactor":0.0,"roughnessFactor":0.52}},
-            {"name":"Boots Cyan","pbrMetallicRoughness":{"baseColorFactor":[0.15,0.76,0.96,1.0],"metallicFactor":0.45,"roughnessFactor":0.30}}
+            {"name":"Outfit Primary","pbrMetallicRoughness":{"baseColorFactor":${rgbaJson(outfitHex)},"metallicFactor":0.16,"roughnessFactor":0.44}},
+            {"name":"Outfit Secondary","pbrMetallicRoughness":{"baseColorFactor":${rgbaJson(pantsHex)},"metallicFactor":0.12,"roughnessFactor":0.62}},
+            {"name":"Skin Tone","pbrMetallicRoughness":{"baseColorFactor":${rgbaJson(skinHex)},"metallicFactor":0.0,"roughnessFactor":0.52}},
+            {"name":"Accent Boots","pbrMetallicRoughness":{"baseColorFactor":${rgbaJson(accentHex)},"metallicFactor":0.42,"roughnessFactor":0.30}}
         ]""".trimIndent().replace("\n", "")
 
         val binBytes = bin.toByteArray()
@@ -161,22 +180,19 @@ object DxrMannequinGlbBuilder {
         var jsonBytes = gltfJson.toByteArray(Charsets.UTF_8)
         val jsonPad = (4 - (jsonBytes.size % 4)) % 4
         if (jsonPad > 0) {
-            jsonBytes = jsonBytes + ByteArray(jsonPad) { 0x20.toByte() } // RFC pads JSON chunk with spaces
+            jsonBytes = jsonBytes + ByteArray(jsonPad) { 0x20.toByte() }
         }
 
         val totalLength = 12 + 8 + jsonBytes.size + 8 + binBytes.size
         val out = ByteBuffer.allocate(totalLength).order(ByteOrder.LITTLE_ENDIAN)
-        // GLB Header
-        out.putInt(0x46546C67) // "glTF"
-        out.putInt(2)          // version 2
+        out.putInt(0x46546C67)
+        out.putInt(2)
         out.putInt(totalLength)
-        // JSON Chunk
         out.putInt(jsonBytes.size)
-        out.putInt(0x4E4F534A) // "JSON"
+        out.putInt(0x4E4F534A)
         out.put(jsonBytes)
-        // BIN Chunk
         out.putInt(binBytes.size)
-        out.putInt(0x004E4942) // "BIN\0"
+        out.putInt(0x004E4942)
         out.put(binBytes)
         return out.array()
     }
